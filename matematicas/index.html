@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Matemáticas — Sergio S. Edu</title>
+  <meta name="description" content="Hub de Matemáticas (LOMLOE) con doble entrada por curso (6.º→1.º a 4.º ESO A/B) o por temática." />
+  <style>
+    :root { --bg: #f6f8fb; --card: #fff; --ink: #0f172a; --muted: #475569; --line: #e2e8f0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.55; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 0 24px; border-bottom: 1px solid var(--line); }
+    .brand { font-weight: 700; color: var(--ink); text-decoration: none; }
+    .back { font-size: 0.85rem; color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+    h1 { font-size: clamp(1.9rem, 3.5vw, 2.5rem); margin: 28px 0 8px; }
+    h2 { font-size: 1.15rem; margin: 32px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+    .lead { color: var(--muted); max-width: 720px; margin: 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; }
+    .card.draft { background: #f8fafc; opacity: 0.86; }
+    .meta { font-size: 0.78rem; color: var(--muted); }
+    .meta strong { color: #047857; }
+    .btn { display: inline-block; padding: 8px 14px; border-radius: 6px; background: var(--ink); color: #fff; text-decoration: none; font-size: 0.84rem; font-weight: 600; align-self: flex-start; margin-top: 10px; }
+    .soon { font-size: 0.8rem; color: #64748b; margin-top: 10px; }
+    footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.82rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="../index.html">Sergio S. Edu</a>
+      <a class="back" href="../index.html">← Volver a Portada</a>
+    </header>
+    <main>
+      <h1>Matemáticas</h1>
+      <p class="lead">Explora por curso (con los saberes básicos y límites de cada nivel LOMLOE) o entra directamente por temática.</p>
+
+      <h2>Explorar por curso</h2>
+      <div class="grid">
+        <article class="card"><div><div class="meta">Evaluación diagnóstica · RD 157/2022</div><h3>6.º Primaria → 1.º ESO</h3><p>Jerarquía en ℕ sin negativos, paréntesis simples, cuadrados y cubos.</p></div><a class="btn" href="./operaciones-combinadas.html#primaria6">Abrir 6.º → 1.º</a></article>
+        <article class="card"><div><div class="meta">RD 217/2022</div><h3>1.º ESO</h3><p>Enteros (ℤ), regla de signos, corchetes, potencias naturales y raíz cuadrada exacta.</p></div><a class="btn" href="./operaciones-combinadas.html#1eso">Abrir 1.º ESO</a></article>
+        <article class="card"><div><div class="meta">RD 217/2022</div><h3>2.º ESO</h3><p>Racionales (ℚ), generatriz, exponente entero negativo y notación científica básica.</p></div><a class="btn" href="./operaciones-combinadas.html#2eso">Abrir 2.º ESO</a></article>
+        <article class="card"><div><div class="meta">RD 217/2022</div><h3>3.º ESO</h3><p>Reales (ℝ), radicales, exponente fraccionario e intervalos.</p></div><a class="btn" href="./operaciones-combinadas.html#3eso">Abrir 3.º ESO</a></article>
+        <article class="card"><div><div class="meta">Opción Aplicadas</div><h3>4.º ESO · Mat. A</h3><p>Porcentajes encadenados, interés simple y compuesto, notación científica aplicada.</p></div><a class="btn" href="./operaciones-combinadas.html#4eso_a">Abrir 4.º A</a></article>
+        <article class="card"><div><div class="meta">Opción Académicas</div><h3>4.º ESO · Mat. B</h3><p>Racionalización completa (monomio, índice n y conjugado) y logaritmos.</p></div><a class="btn" href="./operaciones-combinadas.html#4eso_b">Abrir 4.º B</a></article>
+      </div>
+
+      <h2>Explorar por temática</h2>
+      <div class="grid">
+        <article class="card"><div><div class="meta"><strong>Disponible</strong> · 6.º→1.º a 4.º ESO A/B</div><h3>Operaciones combinadas</h3><p>Laboratorio paso a paso con trampas habituales y mapa de calor local.</p></div><a class="btn" href="./operaciones-combinadas.html">Abrir tema →</a></article>
+        <article class="card draft"><div><div class="meta">Próximamente</div><h3>Fracciones y proporcionalidad</h3><p>Equivalencia, regla de tres, repartos y porcentajes.</p></div><span class="soon">En preparación</span></article>
+        <article class="card draft"><div><div class="meta">Próximamente</div><h3>Álgebra</h3><p>Polinomios, identidades notables, ecuaciones y sistemas.</p></div><span class="soon">En preparación</span></article>
+        <article class="card draft"><div><div class="meta">Próximamente</div><h3>Funciones</h3><p>Rectas, parábolas, hipérbolas y exponenciales.</p></div><span class="soon">En preparación</span></article>
+        <article class="card draft"><div><div class="meta">Próximamente</div><h3>Geometría</h3><p>Pitágoras, Tales, áreas, volúmenes y trigonometría.</p></div><span class="soon">En preparación</span></article>
+        <article class="card draft"><div><div class="meta">Próximamente</div><h3>Estadística y probabilidad</h3><p>Frecuencias, parámetros y Laplace.</p></div><span class="soon">En preparación</span></article>
+      </div>
+    </main>
+    <footer>Sergio S. Edu · Sin cookies ni registro de alumnado.</footer>
+  </div>
+</body>
+</html>

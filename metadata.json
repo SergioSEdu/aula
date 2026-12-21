@@ -1,0 +1,6 @@
+{
+  "name": "Sergio Somalo — Matemáticas ESO",
+  "description": "Portal educativo estático y laboratorio interactivo de operaciones combinadas (1.º a 4.º ESO, LOMLOE) con aritmética exacta BigInt, reproductor paso a paso, mapa de calor anónimo en localStorage y auditoría SymPy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

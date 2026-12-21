@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sergio S. Edu — Portal Educativo</title>
+  <meta name="description" content="Portal educativo de Sergio S. Edu para GitHub Pages. Aprende paso a paso por curso o por temática, sin cuentas ni cookies." />
+  <style>
+    :root { --bg: #f6f8fb; --card: #fff; --ink: #0f172a; --muted: #475569; --line: #e2e8f0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.55; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 20px 64px; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 0 24px; border-bottom: 1px solid var(--line); }
+    .brand { font-weight: 700; font-size: 1.15rem; letter-spacing: -0.02em; }
+    nav { display: flex; gap: 18px; font-size: 0.9rem; }
+    nav a { color: var(--muted); text-decoration: none; }
+    nav a:hover { color: var(--ink); }
+    .hero { padding: 48px 0 36px; max-width: 700px; }
+    .kicker { font-size: 0.8rem; color: var(--muted); margin: 0 0 10px; }
+    h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.08; margin: 0 0 16px; letter-spacing: -0.03em; }
+    .lead { color: var(--muted); font-size: 1.05rem; margin: 0 0 24px; }
+    .btn { display: inline-block; padding: 10px 18px; border-radius: 6px; background: var(--ink); color: #fff; text-decoration: none; font-weight: 600; font-size: 0.9rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; margin-top: 20px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; }
+    .card.draft { background: #f8fafc; opacity: 0.88; }
+    .meta { font-size: 0.78rem; color: var(--muted); margin-bottom: 8px; }
+    .meta strong { color: #047857; }
+    h2 { font-size: 1.25rem; margin: 0 0 8px; }
+    .card p { font-size: 0.92rem; color: var(--muted); margin: 0 0 18px; }
+    .link { font-weight: 600; color: var(--ink); text-decoration: none; border-bottom: 2px solid var(--ink); padding-bottom: 2px; align-self: flex-start; font-size: 0.9rem; }
+    .soon { font-size: 0.8rem; color: #64748b; }
+    footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.82rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">Sergio S. Edu</div>
+      <nav>
+        <a href="#asignaturas">Asignaturas</a>
+        <a href="./matematicas/index.html">Matemáticas</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <p class="kicker">Portal docente · Educación Secundaria Obligatoria (LOMLOE)</p>
+        <h1>Entender cada paso, a tu ritmo y en un entorno seguro.</h1>
+        <p class="lead">Espacio de recursos interactivos para aprender desde el razonamiento, detectar los errores más habituales y repasar por curso o por tema sin anuncios ni registro.</p>
+        <a class="btn" href="#asignaturas">Explorar asignaturas</a>
+      </section>
+
+      <section id="asignaturas">
+        <div class="grid">
+          <article class="card">
+            <div>
+              <div class="meta">1.º – 4.º ESO · <strong>Disponible</strong></div>
+              <h2>Matemáticas</h2>
+              <p>Recorrido por curso (6.º→1.º a 4.º ESO A/B) o por temática, explicaciones paso a paso y progreso anónimo local.</p>
+            </div>
+            <a class="link" href="./matematicas/index.html">Abrir Matemáticas →</a>
+          </article>
+          <article class="card draft"><div><div class="meta">En preparación</div><h2>Informática</h2><p>Sistemas operativos, redes, seguridad digital y alfabetización técnica.</p></div><span class="soon">Próximamente</span></article>
+          <article class="card draft"><div><div class="meta">En preparación</div><h2>Pensamiento Computacional</h2><p>Descomposición de problemas, patrones, abstracción y algoritmos.</p></div><span class="soon">Próximamente</span></article>
+          <article class="card draft"><div><div class="meta">En preparación</div><h2>Tecnología</h2><p>Electricidad, mecanismos, materiales, dibujo técnico y taller.</p></div><span class="soon">Próximamente</span></article>
+          <article class="card draft"><div><div class="meta">En preparación</div><h2>Programación</h2><p>Estructuras de control, funciones y depuración sistemática.</p></div><span class="soon">Próximamente</span></article>
+          <article class="card draft"><div><div class="meta">En preparación</div><h2>Fotografía</h2><p>Composición, triángulo de exposición, luz natural y lectura visual.</p></div><span class="soon">Próximamente</span></article>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      Sergio S. Edu · Sergio Somalo · Portal educativo estático sin cookies ni registro de alumnado.
+    </footer>
+  </div>
+</body>
+</html>

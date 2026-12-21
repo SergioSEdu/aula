@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Operaciones Combinadas (1.º–4.º ESO) — Sergio Somalo</title>
+  <meta name="description" content="Laboratorio estático autocontenido de operaciones combinadas (1.º–4.º ESO, LOMLOE) con aritmética exacta BigInt, reproductor paso a paso, mapa de calor en localStorage y exportación JSON para SymPy." />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <style>
+    :root { --bg: #f6f8fb; --card: #fff; --ink: #0f172a; --muted: #475569; --line: #e2e8f0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 18px 64px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0 18px; border-bottom: 1px solid var(--line); }
+    .nav-links { display: flex; gap: 14px; font-size: 0.85rem; }
+    .nav-links a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+    .nav-links a:hover { color: var(--ink); border-color: var(--ink); }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab, .btn { border: 1px solid #cbd5e1; background: #fff; color: var(--ink); padding: 7px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+    .tab.active, .btn.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    h1 { font-size: clamp(1.6rem, 3vw, 2.2rem); margin: 22px 0 6px; letter-spacing: -0.02em; }
+    h2 { font-size: 1.1rem; margin: 0 0 10px; }
+    .sub { color: var(--muted); font-size: 0.92rem; margin: 0 0 18px; }
+    .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-bottom: 18px; }
+    .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 18px; }
+    .leg { padding: 10px 12px; border-radius: 8px; font-size: 0.8rem; border: 1px solid var(--line); }
+    .leg-p { background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a; }
+    .leg-e { background: #f5f3ff; border-color: #ddd6fe; color: #4c1d95; }
+    .leg-m { background: #fffbeb; border-color: #fde68a; color: #78350f; }
+    .leg-s { background: #ecfdf5; border-color: #a7f3d0; color: #064e3b; }
+    .grid2 { display: grid; grid-template-columns: 320px 1fr; gap: 18px; align-items: start; }
+    @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+    .list { max-height: 520px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+    .list-item { display: block; width: 100%; text-align: left; background: #fff; border: 0; border-bottom: 1px solid #f1f5f9; padding: 10px 12px; cursor: pointer; font-size: 0.8rem; color: var(--ink); }
+    .list-item.active { background: var(--ink); color: #fff; }
+    .math-box { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 12px 0; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 1.05rem; }
+    .why-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
+    @media (max-width: 640px) { .why-grid { grid-template-columns: 1fr; } }
+    .ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #064e3b; padding: 12px; border-radius: 8px; font-size: 0.85rem; }
+    .no { background: #fef2f2; border: 1px solid #fecaca; color: #7f1d1d; padding: 12px; border-radius: 8px; font-size: 0.85rem; }
+    .warn { background: #fffbeb; border: 1px solid #fde68a; color: #78350f; padding: 10px 12px; border-radius: 8px; font-size: 0.82rem; margin: 10px 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left; }
+    .ai-off { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 0.78rem; color: #64748b; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 0.8rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="nav-links">
+        <a href="../index.html">← Portada (Sergio Somalo)</a>
+        <a href="./index.html">← Hub Matemáticas</a>
+      </div>
+      <div class="tabs" id="courseTabs"></div>
+    </header>
+
+    <main>
+      <h1 id="pageTitle">Operaciones combinadas</h1>
+      <p class="sub" id="pageSub"></p>
+
+      <details class="panel">
+        <summary style="cursor:pointer;font-weight:600;font-size:0.9rem;">Puentes en espiral (curso previo ↔ siguiente)</summary>
+        <div class="why-grid" id="bridgeBox" style="margin-top:12px;"></div>
+      </details>
+
+      <div class="legend" aria-label="Leyenda fija de jerarquía">
+        <div class="leg leg-p"><strong>1.º Paréntesis y corchetes</strong><br/>( ) [ ] { } · de dentro hacia fuera</div>
+        <div class="leg leg-e"><strong>2.º Potencias, raíces y log</strong><br/>aⁿ · √ · log (control de dominio)</div>
+        <div class="leg leg-m"><strong>3.º Multiplicación y división</strong><br/>· : / · izquierda a derecha</div>
+        <div class="leg leg-s"><strong>4.º Sumas y restas</strong><br/>+ − · m.c.m. en fracciones</div>
+      </div>
+
+      <div class="grid2">
+        <div>
+          <div class="list" id="exerciseList"></div>
+          <div class="row" style="margin-top:10px;">
+            <button class="btn" id="btnExportBank">Exportar banco JSON (SymPy)</button>
+          </div>
+        </div>
+
+        <section class="panel" id="playerBox">
+          <div class="row" style="justify-content:space-between;">
+            <strong id="exMeta"></strong>
+            <div class="row">
+              <button class="btn" id="btnPrevEx">← Ej.</button>
+              <button class="btn" id="btnNextEx">Ej. →</button>
+            </div>
+          </div>
+          <div class="math-box" id="exExpr"></div>
+          <div id="domainAlert"></div>
+          <div class="sub" id="exTrap" style="margin-bottom:10px;"></div>
+
+          <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+            <div class="row" id="stepJump"></div>
+            <div class="row">
+              <button class="btn" id="btnPrevStep">Anterior</button>
+              <button class="btn primary" id="btnNextStep">Siguiente</button>
+            </div>
+          </div>
+
+          <div id="stepDetail"></div>
+
+          <div class="ai-off">
+            <span>Corrección externa con IA: <strong>DESACTIVADA por defecto</strong> (RGPD educativo, 100 % local sin envío de datos).</span>
+            <button class="btn" disabled aria-disabled="true">Analizar foto (desactivado)</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel" style="margin-top:18px;">
+        <h2>Teoría visual — Hazlo así ✓ vs NO lo hagas así ✗</h2>
+        <div id="theoryBox"></div>
+      </section>
+
+      <section class="panel">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+          <h2 style="margin:0;">Mapa de calor anónimo (localStorage)</h2>
+          <div class="row">
+            <button class="btn primary" id="btnExportSession">Exportar resumen JSON (anónimo)</button>
+            <button class="btn" id="btnResetSession">Reiniciar sesión</button>
+          </div>
+        </div>
+        <div id="heatmapBox"></div>
+      </section>
+    </main>
+
+    <footer>
+      Sergio Somalo · matematicas/operaciones-combinadas.html · Autocontenido, sin backend, sin cookies, rutas relativas sin "/" inicial.
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ---------- Aritmética exacta BigInt + MCD ----------
+      const absB = (a) => (a < 0n ? -a : a);
+      const gcdB = (a, b) => { let x = absB(a), y = absB(b); while (y !== 0n) { const t = x % y; x = y; y = t; } return x === 0n ? 1n : x; };
+      const lcmB = (a, b) => (a === 0n || b === 0n ? 0n : (absB(a) / gcdB(a, b)) * absB(b));
+      const powB = (b, e) => { let r = 1n; for (let i = 0; i < e; i++) r *= b; return r; };
+
+      class Frac {
+        constructor(n, d = 1n) {
+          n = BigInt(n); d = BigInt(d);
+          if (d === 0n) throw new Error('division_cero');
+          if (n === 0n) { this.n = 0n; this.d = 1n; return; }
+          const s = d < 0n ? -1n : 1n;
+          const g = gcdB(n, d);
+          this.n = (n * s) / g; this.d = (d * s) / g;
+        }
+        add(o) { return new Frac(this.n * o.d + o.n * this.d, this.d * o.d); }
+        sub(o) { return new Frac(this.n * o.d - o.n * this.d, this.d * o.d); }
+        mul(o) { return new Frac(this.n * o.n, this.d * o.d); }
+        div(o) { if (o.n === 0n) throw new Error('division_cero'); return new Frac(this.n * o.d, this.d * o.n); }
+        pow(e) { return e >= 0 ? new Frac(powB(this.n, e), powB(this.d, e)) : new Frac(powB(this.d, -e), powB(this.n, -e)); }
+        latex() { return this.d === 1n ? this.n.toString() : (this.n < 0n ? `-\\frac{${-this.n}}{${this.d}}` : `\\frac{${this.n}}{${this.d}}`); }
+        text() { return this.d === 1n ? this.n.toString() : `${this.n}/${this.d}`; }
+        sympy() { return this.d === 1n ? this.n.toString() : `Rational(${this.n},${this.d})`; }
+      }
+
+      // PRNG determinista (Mulberry32)
+      function prng(seed) {
+        let s = seed >>> 0;
+        return () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      }
+      const rInt = (rng, a, b) => a + Math.floor(rng() * (b - a + 1));
+      const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
+      const pad3 = (n) => String(n).padStart(3, '0');
+
+      const CURSOS = [
+        { id: '1eso', nombre: '1.º ESO', sub: 'N, inicio de Z, decimales exactos, fracciones (m.c.m.), potencias naturales y raíces exactas.' },
+        { id: '2eso', nombre: '2.º ESO', sub: 'Z completo, Q, generatriz, -a² vs (-a)², exponentes negativos y castillos de 2–3 pisos.' },
+        { id: '3eso', nombre: '3.º ESO', sub: 'Notación científica con distinto exponente, radicales y castillos con potencias/raíces.' },
+        { id: '4eso', nombre: '4.º ESO', sub: 'Exponente fraccionario, radicales de distinto índice, racionalización y logaritmos.' }
+      ];
+
+      const CATS = [
+        ['jerarquia', 'Jerarquía'],
+        ['signos', 'Signos'],
+        ['fracciones_mcm', 'Fracciones / m.c.m.'],
+        ['potencias_raices', 'Potencias / raíces'],
+        ['notacion_radicales_log', 'Notación / rad. / log.'],
+        ['lectura_copiado', 'Lectura / copiado']
+      ];
+
+      const PUENTES = {
+        '1eso': { prev: ['Desde Primaria', '12 + 3·4 = 24'], next: ['Anticipo 2.º ESO', '-2² = -4 vs (-2)² = 4'] },
+        '2eso': { prev: ['Desde 1.º ESO', '2/3 + 1/6 = 5/6'], next: ['Anticipo 3.º ESO', '√50 = 5√2 y 2·10⁴'] },
+        '3eso': { prev: ['Desde 2.º ESO', '(1/2)^(-3) = 8'], next: ['Anticipo 4.º ESO', '∛(a²) = a^(2/3), log₃(9)=2'] },
+        '4eso': { prev: ['Desde 3.º ESO', '3√2 + √8 = 5√2'], next: ['Hacia Bachillerato', 'log_b(M^k) = k·log_b(M)'] }
+      };
+
+      const TEORIA = {
+        '1eso': [
+          ['Jerarquía y paréntesis', '8 - 2·3 = 8 - 6 = 2', '8 - 2·3 ≠ 6·3 = 18'],
+          ['Fracciones y m.c.m.', '1/2 + 1/3 = 3/6 + 2/6 = 5/6', '1/2 + 1/3 ≠ 2/5']
+        ],
+        '2eso': [
+          ['Trampa -a² vs (-a)²', '-3² = -9 y (-3)² = 9', '-3² ≠ 9'],
+          ['Generatriz y exponente negativo', '0,3̂ = 1/3 y 2^(-3) = 1/8', '2^(-3) ≠ -8']
+        ],
+        '3eso': [
+          ['Notación científica', '3·10⁵ + 4·10⁴ = 3,4·10⁵', '3·10⁵ + 4·10⁴ ≠ 7·10⁹'],
+          ['Radicales', '√72 = 6√2', '√(a + b) ≠ √a + √b']
+        ],
+        '4eso': [
+          ['Racionalización (conjugado)', '2/(√5 - 1) = (√5 + 1)/2', '1/(√5 - 1) ≠ 1/(5 - 1)'],
+          ['Logaritmos y dominio', 'log₂(8) + log₂(4) = log₂(32) = 5', 'log₂(8 + 4) ≠ log₂(8) + log₂(4)']
+        ]
+      };
+
+      // ---------- Generador determinista (120 por curso = 480 total) ----------
+      const SEMILLA = 20260419;
+      function buildBank() {
+        const list = [];
+        // 1.º ESO (120)
+        let rng = prng(SEMILLA + 101);
+        for (let i = 1; i <= 120; i++) {
+          if (i === 1) {
+            list.push({ id: '1ESO-001', curso: '1eso', bloque: 'División por cero', expresion_latex: '\\frac{7}{4-2\\cdot 2}', expresion_texto: '7 / (4 - 2·2)', expresion_sympy: '7/(4-2*2)', pasos: [
+              { orden: 1, expresion_latex: '\\frac{7}{4-4}', expresion_texto: '7 / (4 - 4)', expresion_sympy: '7/(4-4)', regla: 'Producto en denominador', por_que: 'La barra de fracción agrupa el denominador.', por_que_no: 'No taches el 4 con el 7.', categoria_error: 'jerarquia' },
+              { orden: 2, expresion_latex: '\\frac{7}{0} \\text{ (Indefinida)}', expresion_texto: '7 / 0 → Indefinida', expresion_sympy: 'zoo', regla: 'Control de división por cero', por_que: 'Ningún número multiplicado por 0 da 7.', por_que_no: 'Nunca pongas 0 como resultado.', categoria_error: 'jerarquia' }
+            ], solucion_latex: '\\text{Indefinida (división por 0)}', solucion_texto: 'Indefinida (división por 0)', solucion_sympy: 'zoo', trampa_habitual: 'Creer que 7:0 = 0.', control_dominio: { tipo: 'division_cero', detalle: 'El denominador vale 0.' }, categoria_principal: 'jerarquia' });
+          } else {
+            const a = rInt(rng, 10, 35), b = rInt(rng, 2, 6), c = rInt(rng, 1, 7), d = rInt(rng, 1, 6);
+            const p = c + d, prod = b * p, res = a - prod;
+            list.push({ id: `1ESO-${pad3(i)}`, curso: '1eso', bloque: 'Jerarquía N/Z', expresion_latex: `${a} - ${b}\\cdot(${c}+${d})`, expresion_texto: `${a} - ${b}·(${c}+${d})`, expresion_sympy: `${a}-${b}*(${c}+${d})`, pasos: [
+              { orden: 1, expresion_latex: `${a} - ${b}\\cdot ${p}`, expresion_texto: `${a} - ${b}·${p}`, expresion_sympy: `${a}-${b}*${p}`, regla: 'Paréntesis primero', por_que: `Resolvemos ${c} + ${d} = ${p}.`, por_que_no: `No restes ${a} − ${b} antes.`, categoria_error: 'jerarquia' },
+              { orden: 2, expresion_latex: `${a} - ${prod}`, expresion_texto: `${a} - ${prod}`, expresion_sympy: `${a}-${prod}`, regla: 'Multiplicación', por_que: `Multiplicamos ${b} · ${p} = ${prod}.`, por_que_no: 'La resta tiene menos prioridad.', categoria_error: 'jerarquia' },
+              { orden: 3, expresion_latex: `${res}`, expresion_texto: `${res}`, expresion_sympy: `${res}`, regla: 'Resta final', por_que: `${a} − ${prod} = ${res}.`, por_que_no: 'Cuida el signo cuando el resultado es negativo.', categoria_error: 'signos' }
+            ], solucion_latex: `${res}`, solucion_texto: `${res}`, solucion_sympy: `${res}`, valor_q_exacto: { num: `${res}`, den: '1' }, trampa_habitual: `Restar ${a} − ${b} antes de multiplicar.`, control_dominio: { tipo: 'valido', detalle: 'Válido.' }, categoria_principal: 'jerarquia' });
+          }
+        }
+        // 2.º ESO (120)
+        rng = prng(SEMILLA + 202);
+        for (let i = 1; i <= 120; i++) {
+          const a = rInt(rng, 2, 7), b = rInt(rng, 2, 4);
+          const p1 = -(a * a), p2 = a * a, p3 = -(b * b * b), res = p1 + p2 - p3;
+          list.push({ id: `2ESO-${pad3(i)}`, curso: '2eso', bloque: '-a² vs (-a)²', expresion_latex: `-${a}^2 + (-${a})^2 - (-${b})^3`, expresion_texto: `-${a}² + (-${a})² - (-${b})³`, expresion_sympy: `-${a}**2+(-${a})**2-(-${b})**3`, pasos: [
+            { orden: 1, expresion_latex: `${p1} + ${p2} - (${p3})`, expresion_texto: `${p1} + ${p2} - (${p3})`, expresion_sympy: `${p1}+${p2}-(${p3})`, regla: 'Alcance del exponente', por_que: `−${a}² = ${p1}, (−${a})² = ${p2} y (−${b})³ = ${p3}.`, por_que_no: `No escribas +${a * a} en −${a}².`, categoria_error: 'signos' },
+            { orden: 2, expresion_latex: `${res}`, expresion_texto: `${res}`, expresion_sympy: `${res}`, regla: 'Regla de signos', por_que: `−${a * a} + ${a * a} = 0 y −(${p3}) = ${res}.`, por_que_no: 'Doble signo menos es más.', categoria_error: 'signos' }
+          ], solucion_latex: `${res}`, solucion_texto: `${res}`, solucion_sympy: `${res}`, valor_q_exacto: { num: `${res}`, den: '1' }, trampa_habitual: `Confundir −${a}² con (−${a})².`, control_dominio: { tipo: 'valido', detalle: 'Válido.' }, categoria_principal: 'signos' });
+        }
+        // 3.º ESO (120)
+        rng = prng(SEMILLA + 303);
+        for (let i = 1; i <= 120; i++) {
+          const p = pick(rng, [2, 3, 5, 6, 7]), k1 = rInt(rng, 2, 5), k2 = rInt(rng, 2, 4);
+          const r1 = k1 * k1 * p, r2 = k2 * k2 * p, tot = k1 + k2;
+          list.push({ id: `3ESO-${pad3(i)}`, curso: '3eso', bloque: 'Radicales semejantes', expresion_latex: `\\sqrt{${r1}} + \\sqrt{${r2}}`, expresion_texto: `√${r1} + √${r2}`, expresion_sympy: `sqrt(${r1})+sqrt(${r2})`, pasos: [
+            { orden: 1, expresion_latex: `${k1}\\sqrt{${p}} + ${k2}\\sqrt{${p}}`, expresion_texto: `${k1}√${p} + ${k2}√${p}`, expresion_sympy: `${k1}*sqrt(${p})+${k2}*sqrt(${p})`, regla: 'Extracción de factores', por_que: `√${r1} = ${k1}√${p} y √${r2} = ${k2}√${p}.`, por_que_no: 'No sumes los radicandos.', categoria_error: 'notacion_radicales_log' },
+            { orden: 2, expresion_latex: `${tot}\\sqrt{${p}}`, expresion_texto: `${tot}√${p}`, expresion_sympy: `${tot}*sqrt(${p})`, regla: 'Agrupar semejantes', por_que: `${k1} + ${k2} = ${tot}.`, por_que_no: `Mantén √${p} intacta.`, categoria_error: 'notacion_radicales_log' }
+          ], solucion_latex: `${tot}\\sqrt{${p}}`, solucion_texto: `${tot}√${p}`, solucion_sympy: `${tot}*sqrt(${p})`, trampa_habitual: 'Sumar los radicandos.', control_dominio: { tipo: 'valido', detalle: 'Válido.' }, categoria_principal: 'notacion_radicales_log' });
+        }
+        // 4.º ESO (120)
+        rng = prng(SEMILLA + 404);
+        for (let i = 1; i <= 120; i++) {
+          if (i === 1) {
+            list.push({ id: '4ESO-001', curso: '4eso', bloque: 'Dominio de logaritmo', expresion_latex: '\\log_2(-8)', expresion_texto: 'log₂(-8)', expresion_sympy: 'log(-8,2)', pasos: [
+              { orden: 1, expresion_latex: '\\log_2(-8) \\notin \\mathbb{R}', expresion_texto: 'log₂(-8) no existe en ℝ', expresion_sympy: 'log(-8,2)', regla: 'Control de dominio', por_que: '2^x > 0 para todo x real.', por_que_no: 'No vale −3.', categoria_error: 'notacion_radicales_log' }
+            ], solucion_latex: '\\text{No existe en } \\mathbb{R}', solucion_texto: 'No existe en ℝ', solucion_sympy: 'log(-8,2)', trampa_habitual: 'Confundir exponente negativo con argumento negativo.', control_dominio: { tipo: 'log_no_positivo', detalle: 'Argumento −8 ≤ 0.' }, categoria_principal: 'notacion_radicales_log' });
+          } else {
+            const b = pick(rng, [2, 3, 5, 10]), e1 = rInt(rng, 1, 4), e2 = rInt(rng, 1, 3);
+            const a1 = Math.pow(b, e1), a2 = Math.pow(b, e2), res = e1 + e2;
+            const sub = b === 10 ? '' : `_${b}`;
+            list.push({ id: `4ESO-${pad3(i)}`, curso: '4eso', bloque: 'Logaritmos', expresion_latex: `\\log${sub}(${a1}) + \\log${sub}(${a2})`, expresion_texto: `log${b === 10 ? '' : '_' + b}(${a1}) + log${b === 10 ? '' : '_' + b}(${a2})`, expresion_sympy: `log(${a1},${b})+log(${a2},${b})`, pasos: [
+              { orden: 1, expresion_latex: `${e1} + ${e2}`, expresion_texto: `${e1} + ${e2}`, expresion_sympy: `${e1}+${e2}`, regla: 'Definición de logaritmo', por_que: `${b}^${e1} = ${a1} y ${b}^${e2} = ${a2}.`, por_que_no: 'No sumes los argumentos.', categoria_error: 'notacion_radicales_log' },
+              { orden: 2, expresion_latex: `${res}`, expresion_texto: `${res}`, expresion_sympy: `${res}`, regla: 'Suma final', por_que: `${e1} + ${e2} = ${res}.`, por_que_no: 'Verifica que la base sea positiva y ≠ 1.', categoria_error: 'notacion_radicales_log' }
+            ], solucion_latex: `${res}`, solucion_texto: `${res}`, solucion_sympy: `${res}`, valor_q_exacto: { num: `${res}`, den: '1' }, trampa_habitual: 'Confundir log(a)+log(b) con log(a+b).', control_dominio: { tipo: 'valido', detalle: 'Válido.' }, categoria_principal: 'notacion_radicales_log' });
+          }
+        }
+        return list.map((e) => ({ ...e, pasos_latex: e.pasos.map((p) => p.expresion_latex), origen: e.id.endsWith('001') ? 'curado' : 'generado', semilla: SEMILLA }));
+      }
+
+      const BANK = buildBank();
+      const STORAGE_KEY = 'sergio_somalo_static_calor_v1';
+      let currentCourse = (location.hash.replace('#', '') || '1eso');
+      if (!CURSOS.some((c) => c.id === currentCourse)) currentCourse = '1eso';
+      let exIdx = 0;
+      let stepIdx = 0;
+
+      function loadSession() {
+        try {
+          const d = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+          if (d && d.matriz) return d;
+        } catch (e) {}
+        const m = {};
+        CATS.forEach(([id]) => { m[id] = { '1eso': { a: 0, f: 0 }, '2eso': { a: 0, f: 0 }, '3eso': { a: 0, f: 0 }, '4eso': { a: 0, f: 0 } }; });
+        return { total: 0, aciertos: 0, matriz: m };
+      }
+      let session = loadSession();
+      function saveSession() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(session)); } catch (e) {} }
+
+      function renderMath(el, latex, fallback) {
+        if (window.katex && typeof window.katex.renderToString === 'function') {
+          try {
+            el.innerHTML = window.katex.renderToString(latex, { displayMode: true, throwOnError: true, strict: false, trust: false });
+            return;
+          } catch (e) {}
+        }
+        el.textContent = fallback;
+      }
+
+      function dl(name, obj) {
+        const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      }
+
+      function render() {
+        const cObj = CURSOS.find((c) => c.id === currentCourse);
+        const list = BANK.filter((e) => e.curso === currentCourse);
+        exIdx = Math.max(0, Math.min(exIdx, list.length - 1));
+        const ex = list[exIdx];
+        stepIdx = Math.max(0, Math.min(stepIdx, ex.pasos.length));
+
+        document.getElementById('pageTitle').textContent = `Operaciones combinadas · ${cObj.nombre}`;
+        document.getElementById('pageSub').textContent = cObj.sub;
+
+        const tabs = document.getElementById('courseTabs');
+        tabs.innerHTML = '';
+        CURSOS.forEach((c) => {
+          const b = document.createElement('button');
+          b.className = 'tab' + (c.id === currentCourse ? ' active' : '');
+          b.textContent = c.nombre;
+          b.onclick = () => { currentCourse = c.id; location.hash = c.id; exIdx = 0; stepIdx = 0; render(); };
+          tabs.appendChild(b);
+        });
+
+        const br = PUENTES[currentCourse];
+        document.getElementById('bridgeBox').innerHTML = `<div class="math-box" style="margin:0;font-size:0.85rem;"><strong>${br.prev[0]}</strong><br/>${br.prev[1]}</div><div class="math-box" style="margin:0;font-size:0.85rem;"><strong>${br.next[0]}</strong><br/>${br.next[1]}</div>`;
+
+        const exList = document.getElementById('exerciseList');
+        exList.innerHTML = '';
+        list.forEach((item, i) => {
+          const b = document.createElement('button');
+          b.className = 'list-item' + (i === exIdx ? ' active' : '');
+          b.textContent = `${item.id} · ${item.expresion_texto}`;
+          b.onclick = () => { exIdx = i; stepIdx = 0; render(); };
+          exList.appendChild(b);
+        });
+
+        document.getElementById('exMeta').textContent = `${ex.id} · ${ex.bloque}`;
+        renderMath(document.getElementById('exExpr'), ex.expresion_latex, ex.expresion_texto);
+        document.getElementById('domainAlert').innerHTML = ex.control_dominio.tipo !== 'valido' ? `<div class="warn"><strong>Control de dominio:</strong> ${ex.control_dominio.detalle}</div>` : '';
+        document.getElementById('exTrap').textContent = `Trampa habitual: ${ex.trampa_habitual}`;
+
+        document.getElementById('btnPrevEx').disabled = exIdx === 0;
+        document.getElementById('btnNextEx').disabled = exIdx === list.length - 1;
+        document.getElementById('btnPrevStep').disabled = stepIdx === 0;
+        document.getElementById('btnNextStep').disabled = stepIdx === ex.pasos.length;
+
+        const jump = document.getElementById('stepJump');
+        jump.innerHTML = '';
+        for (let i = 0; i <= ex.pasos.length; i++) {
+          const b = document.createElement('button');
+          b.className = 'btn' + (i === stepIdx ? ' primary' : '');
+          b.textContent = i === 0 ? 'Inicio' : `Paso ${i}`;
+          b.onclick = () => { stepIdx = i; render(); };
+          jump.appendChild(b);
+        }
+
+        const detail = document.getElementById('stepDetail');
+        if (stepIdx === 0) {
+          detail.innerHTML = '<p class="sub">Resuelve primero en papel y pulsa <strong>Siguiente</strong> para ver el paso 1 con explicación del por qué y por qué no.</p>';
+        } else {
+          const p = ex.pasos[stepIdx - 1];
+          detail.innerHTML = `<div><strong>Paso ${p.orden}: ${p.regla}</strong></div><div class="math-box" id="curStepMath"></div><div class="why-grid"><div class="ok"><strong>✓ Por qué</strong><br/>${p.por_que}</div><div class="no"><strong>✗ Por qué NO</strong><br/>${p.por_que_no}</div></div><div class="row"><span style="font-size:0.82rem;">¿Lo hiciste bien?</span><button class="btn" id="evalYes">✓ Sí</button><button class="btn" id="evalNo">✗ No</button><select id="errCat" class="btn">${CATS.map(([id, lab]) => `<option value="${id}" ${id === p.categoria_error ? 'selected' : ''}>${lab}</option>`).join('')}</select></div>`;
+          renderMath(document.getElementById('curStepMath'), p.expresion_latex, p.expresion_texto);
+          const record = (ok) => {
+            const cat = document.getElementById('errCat').value;
+            session.total++; if (ok) session.aciertos++;
+            session.matriz[cat][ex.curso][ok ? 'a' : 'f']++;
+            saveSession(); renderHeatmap();
+          };
+          document.getElementById('evalYes').onclick = () => record(true);
+          document.getElementById('evalNo').onclick = () => record(false);
+        }
+
+        document.getElementById('theoryBox').innerHTML = TEORIA[currentCourse].map(([t, ok, no]) => `<div class="why-grid" style="margin-bottom:10px;"><div class="ok"><strong>${t} · Hazlo así ✓</strong><br/>${ok}</div><div class="no"><strong>NO lo hagas así ✗</strong><br/>${no}</div></div>`).join('');
+        renderHeatmap();
+      }
+
+      function renderHeatmap() {
+        const pct = session.total ? Math.round((session.aciertos / session.total) * 100) + ' %' : '—';
+        let rows = CATS.map(([id, lab]) => `<tr><td>${lab}</td>${CURSOS.map((c) => {
+          const cell = session.matriz[id][c.id]; const t = cell.a + cell.f;
+          return `<td>${t ? `${Math.round((cell.a / t) * 100)}% (${cell.a}✓/${cell.f}✗)` : '—'}</td>`;
+        }).join('')}</tr>`).join('');
+        document.getElementById('heatmapBox').innerHTML = `<p class="sub" style="margin-bottom:10px;">Respuestas: <strong>${session.total}</strong> · Acierto global: <strong>${pct}</strong></p><table><thead><tr><th>Categoría</th>${CURSOS.map((c) => `<th>${c.nombre}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+      }
+
+      document.getElementById('btnPrevEx').onclick = () => { exIdx--; stepIdx = 0; render(); };
+      document.getElementById('btnNextEx').onclick = () => { exIdx++; stepIdx = 0; render(); };
+      document.getElementById('btnPrevStep').onclick = () => { stepIdx--; render(); };
+      document.getElementById('btnNextStep').onclick = () => { stepIdx++; render(); };
+      document.getElementById('btnExportBank').onclick = () => dl('banco-operaciones-1eso-4eso.json', { schema_version: '1.0.0', portal: 'Sergio Somalo', semilla_base: SEMILLA, total_ejercicios: BANK.length, ejercicios: BANK });
+      document.getElementById('btnExportSession').onclick = () => dl('sergio-somalo-resumen-anonimo.json', { privacidad: 'anonimo_local', exportado_en: new Date().toISOString(), session });
+      document.getElementById('btnResetSession').onclick = () => { try { localStorage.removeItem(STORAGE_KEY); } catch (e) {} session = loadSession(); renderHeatmap(); };
+
+      render();
+      window.addEventListener('load', render);
+    })();
+  </script>
+</body>
+</html>

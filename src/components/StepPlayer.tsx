@@ -1,0 +1,448 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  GitBranch,
+  Lock,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import {
+  CATEGORIAS_ERROR,
+  CURSOS_META,
+  type CategoriaErrorId,
+  type EjercicioCombinado,
+  type NivelJerarquia,
+} from '../types/contract';
+import { MathDisplay } from './MathDisplay';
+
+const NIVEL_STYLE: Record<NivelJerarquia, { label: string; badge: string }> = {
+  parentesis: {
+    label: '1.º Paréntesis / corchetes',
+    badge: 'bg-blue-50 text-blue-900 border-blue-200',
+  },
+  potencias: {
+    label: '2.º Potencias / raíces / log',
+    badge: 'bg-violet-50 text-violet-900 border-violet-200',
+  },
+  mult_div: {
+    label: '3.º Producto / cociente',
+    badge: 'bg-amber-50 text-amber-900 border-amber-200',
+  },
+  suma_resta: {
+    label: '4.º Suma / resta',
+    badge: 'bg-emerald-50 text-emerald-900 border-emerald-200',
+  },
+};
+
+interface StepPlayerProps {
+  ejercicio: EjercicioCombinado;
+  onPrevEjercicio: () => void;
+  onNextEjercicio: () => void;
+  onEvaluar: (pasoOrden: number, acierto: boolean, categoria: CategoriaErrorId) => void;
+  hasPrevEjercicio: boolean;
+  hasNextEjercicio: boolean;
+}
+
+export function StepPlayer({
+  ejercicio,
+  onPrevEjercicio,
+  onNextEjercicio,
+  onEvaluar,
+  hasPrevEjercicio,
+  hasNextEjercicio,
+}: StepPlayerProps) {
+  const [pasoIdx, setPasoIdx] = useState(0); // 0 = enunciado inicial, 1..N = pasos
+  const [mostrarAlternativo, setMostrarAlternativo] = useState(false);
+  const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<CategoriaErrorId>(
+    ejercicio.categoria_principal
+  );
+  const [evaluaciones, setEvaluaciones] = useState<Record<number, boolean>>({});
+  const [forzarFallbackTexto, setForzarFallbackTexto] = useState(false);
+
+  useEffect(() => {
+    setPasoIdx(0);
+    setMostrarAlternativo(false);
+    setCategoriaSeleccionada(ejercicio.categoria_principal);
+    setEvaluaciones({});
+  }, [ejercicio.id, ejercicio.categoria_principal]);
+
+  const totalPasos = ejercicio.pasos.length;
+  const pasoActual = pasoIdx > 0 ? ejercicio.pasos[pasoIdx - 1] : null;
+  const enFinal = pasoIdx === totalPasos;
+
+  const marcarAutoevaluacion = (acierto: boolean) => {
+    const orden = pasoActual ? pasoActual.orden : 1;
+    setEvaluaciones((prev) => ({ ...prev, [orden]: acierto }));
+    onEvaluar(orden, acierto, categoriaSeleccionada);
+  };
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      {/* Cabecera compacta del ejercicio */}
+      <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
+          <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            {ejercicio.id}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>{ejercicio.bloque}</span>
+          <span aria-hidden="true">·</span>
+          <span className="capitalize">{ejercicio.dificultad}</span>
+          <span aria-hidden="true">·</span>
+          <span>{ejercicio.origen === 'curado' ? 'Caso curado' : 'Semilla determinista'}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setForzarFallbackTexto((v) => !v)}
+            className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            {forzarFallbackTexto ? 'Usar KaTeX' : 'Vista texto plano'}
+          </button>
+          <button
+            type="button"
+            onClick={onPrevEjercicio}
+            disabled={!hasPrevEjercicio}
+            className="p-1.5 text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            title="Ejercicio anterior"
+            aria-label="Ejercicio anterior"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onNextEjercicio}
+            disabled={!hasNextEjercicio}
+            className="p-1.5 text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            title="Ejercicio siguiente"
+            aria-label="Ejercicio siguiente"
+          >
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Enunciado principal */}
+      <div className="p-6 md:p-8 border-b border-slate-100">
+        <div className="text-xs font-medium text-slate-500 mb-2">
+          Enunciado ({CURSOS_META.find((c) => c.id === ejercicio.curso)?.nombre ?? ejercicio.curso})
+        </div>
+        <div className="py-4 px-5 bg-slate-50 border border-slate-200 rounded-lg text-slate-900">
+          {forzarFallbackTexto ? (
+            <div className="math-fallback text-lg md:text-xl font-medium">
+              {ejercicio.expresion_texto}
+            </div>
+          ) : (
+            <MathDisplay
+              latex={ejercicio.expresion_latex}
+              fallback={ejercicio.expresion_texto}
+              displayMode
+              className="text-lg md:text-xl"
+            />
+          )}
+        </div>
+
+        {ejercicio.control_dominio && ejercicio.control_dominio.tipo !== 'valido' && (
+          <div className="mt-4 flex items-start gap-2.5 px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-950">
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" />
+            <div>
+              <span className="font-semibold">Control de dominio activado: </span>
+              <span>{ejercicio.control_dominio.detalle}</span>
+            </div>
+          </div>
+        )}
+
+        <div className="mt-4 text-sm text-slate-600">
+          <span className="font-semibold text-slate-800">Trampa habitual: </span>
+          {ejercicio.trampa_habitual}
+        </div>
+      </div>
+
+      {/* Selector directo y navegación de pasos */}
+      <div className="px-6 py-4 border-b border-slate-100 bg-white flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Pasos de resolución">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pasoIdx === 0}
+            onClick={() => {
+              setPasoIdx(0);
+              setMostrarAlternativo(false);
+            }}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+              pasoIdx === 0
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            Inicio
+          </button>
+          {ejercicio.pasos.map((p, idx) => {
+            const target = idx + 1;
+            const estado = evaluaciones[p.orden];
+            return (
+              <button
+                key={p.orden}
+                type="button"
+                role="tab"
+                aria-selected={pasoIdx === target}
+                onClick={() => {
+                  setPasoIdx(target);
+                  setMostrarAlternativo(false);
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 tabular-nums flex items-center gap-1 ${
+                  pasoIdx === target
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : estado === true
+                    ? 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100'
+                    : estado === false
+                    ? 'bg-red-50 text-red-900 border-red-200 hover:bg-red-100'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <span>Paso {p.orden}</span>
+                {estado === true && <Check className="w-3 h-3" />}
+                {estado === false && <X className="w-3 h-3" />}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPasoIdx((i) => Math.max(0, i - 1));
+              setMostrarAlternativo(false);
+            }}
+            disabled={pasoIdx === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Anterior
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPasoIdx((i) => Math.min(totalPasos, i + 1));
+              setMostrarAlternativo(false);
+            }}
+            disabled={pasoIdx === totalPasos}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+          >
+            Siguiente
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPasoIdx(0);
+              setMostrarAlternativo(false);
+            }}
+            className="p-2 text-slate-500 hover:text-slate-900 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
+            title="Volver al inicio"
+            aria-label="Volver al inicio"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Área de explicación del paso actual */}
+      <div className="p-6 md:p-8 space-y-6">
+        {!pasoActual ? (
+          <div className="text-sm text-slate-600 leading-relaxed space-y-3">
+            <p className="font-medium text-slate-900">
+              Antes de revelar el paso 1, resuélvelo en papel respetando la leyenda de colores.
+            </p>
+            <p>
+              Cuando estés listo, pulsa <strong>Siguiente</strong> para contrastar tu primer movimiento, leer el <em>por qué</em> y el <em>por qué no</em>, y registrar tu autoevaluación en el mapa de calor anónimo local.
+            </p>
+            {ejercicio.puente_espiral && (
+              <p className="text-xs text-slate-500">
+                Conexión en espiral: {ejercicio.puente_espiral}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-semibold text-slate-900 tabular-nums">
+                  Paso {pasoActual.orden} de {totalPasos}: {pasoActual.regla}
+                </span>
+                <span
+                  className={`inline-block px-2 py-0.5 text-xs font-medium rounded border ${NIVEL_STYLE[pasoActual.nivel].badge}`}
+                >
+                  {NIVEL_STYLE[pasoActual.nivel].label}
+                </span>
+              </div>
+              {pasoActual.camino_alternativo && (
+                <button
+                  type="button"
+                  onClick={() => setMostrarAlternativo((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+                >
+                  <GitBranch className="w-3.5 h-3.5" />
+                  {mostrarAlternativo ? 'Ocultar camino alternativo' : 'Ver camino alternativo'}
+                </button>
+              )}
+            </div>
+
+            <div className="py-4 px-5 bg-slate-50 border border-slate-200 rounded-lg">
+              {forzarFallbackTexto ? (
+                <div className="math-fallback text-lg font-medium text-slate-900">
+                  {pasoActual.expresion_texto}
+                </div>
+              ) : (
+                <MathDisplay
+                  latex={pasoActual.expresion_latex}
+                  fallback={pasoActual.expresion_texto}
+                  displayMode
+                  className="text-lg text-slate-900"
+                />
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-lg bg-emerald-50/70 border border-emerald-200">
+                <div className="text-xs font-semibold text-emerald-900 mb-1">
+                  ✓ Por qué se aplica este paso
+                </div>
+                <p className="text-sm text-emerald-950 leading-relaxed">{pasoActual.por_que}</p>
+              </div>
+              <div className="p-4 rounded-lg bg-red-50/70 border border-red-200">
+                <div className="text-xs font-semibold text-red-900 mb-1">
+                  ✗ Por qué NO lo contrario
+                </div>
+                <p className="text-sm text-red-950 leading-relaxed">{pasoActual.por_que_no}</p>
+              </div>
+            </div>
+
+            {mostrarAlternativo && pasoActual.camino_alternativo && (
+              <div className="p-4 rounded-lg bg-blue-50/60 border border-blue-200 space-y-2">
+                <div className="text-xs font-semibold text-blue-900">
+                  Camino alternativo válido: {pasoActual.camino_alternativo.titulo}
+                </div>
+                {forzarFallbackTexto ? (
+                  <div className="math-fallback text-sm text-blue-950">
+                    {pasoActual.camino_alternativo.expresion_texto}
+                  </div>
+                ) : (
+                  <MathDisplay
+                    latex={pasoActual.camino_alternativo.expresion_latex}
+                    fallback={pasoActual.camino_alternativo.expresion_texto}
+                    displayMode
+                    className="text-blue-950"
+                  />
+                )}
+                <p className="text-xs text-blue-900">{pasoActual.camino_alternativo.nota}</p>
+              </div>
+            )}
+
+            {enFinal && (
+              <div className="p-4 rounded-lg bg-slate-900 text-white flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs text-slate-300 mb-1">Solución final verificada</div>
+                  {forzarFallbackTexto ? (
+                    <div className="math-fallback text-xl font-semibold">
+                      {ejercicio.solucion_texto}
+                    </div>
+                  ) : (
+                    <MathDisplay
+                      latex={ejercicio.solucion_latex}
+                      fallback={ejercicio.solucion_texto}
+                      className="text-xl text-white"
+                    />
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={onNextEjercicio}
+                  disabled={!hasNextEjercicio}
+                  className="px-4 py-2 text-xs font-semibold bg-white text-slate-900 rounded-md hover:bg-slate-100 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Siguiente ejercicio
+                </button>
+              </div>
+            )}
+
+            {/* Autoevaluación del paso y selector de categoría de error */}
+            <div className="pt-4 border-t border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-medium text-slate-700">
+                  ¿Lo hiciste bien en tu cuaderno?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => marcarAutoevaluacion(true)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                    evaluaciones[pasoActual.orden] === true
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Sí
+                </button>
+                <button
+                  type="button"
+                  onClick={() => marcarAutoevaluacion(false)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                    evaluaciones[pasoActual.orden] === false
+                      ? 'bg-red-700 text-white border-red-700'
+                      : 'bg-white text-red-800 border-red-300 hover:bg-red-50'
+                  }`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                  No
+                </button>
+              </div>
+
+              <label className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span className="font-medium text-slate-700">Categoría de error:</span>
+                <select
+                  value={categoriaSeleccionada}
+                  onChange={(e) => setCategoriaSeleccionada(e.target.value as CategoriaErrorId)}
+                  className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900"
+                >
+                  {CATEGORIAS_ERROR.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+        )}
+
+        {/* Bloque de corrección con IA: visible pero DESACTIVADO por defecto */}
+        <div className="mt-4 pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+          <div className="flex items-start gap-2">
+            <Lock className="w-4 h-4 mt-0.5 shrink-0 text-slate-400" />
+            <div>
+              <span className="font-semibold text-slate-700">
+                Corrección externa con IA desactivada por defecto.{' '}
+              </span>
+              <span>
+                En cumplimiento RGPD educativo, este portal funciona 100 % en local y no envía ejercicios ni datos de alumnos a ningún servidor externo.
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled
+            aria-disabled="true"
+            className="px-3 py-1.5 text-xs font-medium text-slate-400 bg-slate-100 border border-slate-200 rounded-md cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            Analizar foto (desactivado)
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

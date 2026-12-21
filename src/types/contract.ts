@@ -1,0 +1,313 @@
+/**
+ * Contrato JSON común del portal educativo "Sergio S. Edu" (LOMLOE — RD 217/2022 y RD 157/2022).
+ * Compartido entre el portal interactivo, los archivos estáticos de GitHub Pages
+ * y el auditor interno scripts/audit_banco.py (Python/SymPy).
+ */
+
+export type CursoESO = 'primaria6' | '1eso' | '2eso' | '3eso' | '4eso_a' | '4eso_b';
+
+export type CategoriaErrorId =
+  | 'jerarquia'
+  | 'signos'
+  | 'fracciones_mcm'
+  | 'potencias_raices'
+  | 'notacion_radicales_log'
+  | 'lectura_copiado';
+
+export type NivelJerarquia =
+  | 'parentesis'
+  | 'potencias'
+  | 'mult_div'
+  | 'suma_resta';
+
+export type NivelDificultad = 'basico' | 'medio' | 'avanzado' | 'trampa';
+
+export interface PasoResolucion {
+  orden: number;
+  expresion_latex: string;
+  expresion_texto: string;
+  expresion_sympy?: string;
+  regla: string;
+  nivel: NivelJerarquia;
+  por_que: string;
+  por_que_no: string;
+  categoria_error: CategoriaErrorId;
+  camino_alternativo?: {
+    titulo: string;
+    expresion_latex: string;
+    expresion_texto: string;
+    nota: string;
+  };
+}
+
+export interface ValorRacionalSerializado {
+  num: string;
+  den: string;
+}
+
+export interface EjercicioCombinado {
+  id: string;
+  curso: CursoESO;
+  dificultad: NivelDificultad;
+  bloque: string;
+  expresion_latex: string;
+  expresion_texto: string;
+  expresion_sympy: string;
+  pasos_latex: string[];
+  pasos: PasoResolucion[];
+  solucion_latex: string;
+  solucion_texto: string;
+  solucion_sympy: string;
+  valor_q_exacto?: ValorRacionalSerializado;
+  control_dominio?: {
+    tipo: 'division_cero' | 'raiz_par_negativa' | 'log_no_positivo' | 'valido';
+    detalle: string;
+  };
+  categoria_principal: CategoriaErrorId;
+  trampa_habitual: string;
+  origen: 'curado' | 'generado';
+  semilla: number;
+  puente_espiral?: string;
+}
+
+export interface BancoExportadoJSON {
+  schema_version: '2.0.0';
+  portal: 'Sergio S. Edu';
+  normativa: 'LOMLOE (RD 217/2022 y RD 157/2022)';
+  generado_en: string;
+  semilla_base: number;
+  privacidad: 'anonimo_local_sin_datos_personales';
+  total_ejercicios: number;
+  por_curso: Record<CursoESO, number>;
+  ejercicios: EjercicioCombinado[];
+}
+
+export interface RegistroAutoevaluacion {
+  ejercicioId: string;
+  curso: CursoESO;
+  pasoOrden: number;
+  acierto: boolean;
+  categoria: CategoriaErrorId;
+  timestamp: string;
+}
+
+export interface SesionMapaCalor {
+  version: '2.0.0';
+  actualizado_en: string;
+  total_respuestas: number;
+  total_aciertos: number;
+  matriz: Record<
+    CategoriaErrorId,
+    Record<CursoESO, { aciertos: number; fallos: number }>
+  >;
+  ultimos_registros: RegistroAutoevaluacion[];
+}
+
+export interface HallazgoAuditoria {
+  severidad: 'ok' | 'aviso' | 'error';
+  ambito: 'estructura' | 'matematica' | 'dominio' | 'barreras_lomloe' | 'privacidad' | 'rutas';
+  idReferencia: string;
+  mensaje: string;
+}
+
+export interface ReporteAuditoria {
+  fecha: string;
+  totalAnalizados: number;
+  idsUnicos: number;
+  colisionesIds: string[];
+  fallosRacionales: number;
+  fallosPasos: number;
+  casosDominioDetectados: number;
+  erroresEstructurales: number;
+  avisos: number;
+  hallazgos: HallazgoAuditoria[];
+  estado: 'APROBADO' | 'APROBADO CON LIMITACIONES' | 'PENDIENTE DE VALIDACIÓN';
+}
+
+export const CATEGORIAS_ERROR: Array<{
+  id: CategoriaErrorId;
+  label: string;
+  corto: string;
+  descripcion: string;
+}> = [
+  {
+    id: 'jerarquia',
+    label: 'Jerarquía de operaciones',
+    corto: 'Jerarquía',
+    descripcion: 'Orden paréntesis/corchetes → potencias/raíces → producto/cociente → suma/resta.',
+  },
+  {
+    id: 'signos',
+    label: 'Signos y paréntesis',
+    corto: 'Signos',
+    descripcion: 'Regla de los signos, signo menos delante de paréntesis y -aⁿ frente a (-a)ⁿ.',
+  },
+  {
+    id: 'fracciones_mcm',
+    label: 'Fracciones y m.c.m.',
+    corto: 'Fracciones / m.c.m.',
+    descripcion: 'Común denominador, simplificación intermedia/final, generatriz y división de fracciones.',
+  },
+  {
+    id: 'potencias_raices',
+    label: 'Potencias y raíces',
+    corto: 'Potencias / raíces',
+    descripcion: 'Exponentes naturales, enteros negativos, fraccionarios y raíces cuadradas.',
+  },
+  {
+    id: 'notacion_radicales_log',
+    label: 'Notación científica, radicales y logaritmos',
+    corto: 'Notación / rad. / log.',
+    descripcion: 'Ajuste de exponentes, extracción de factores, racionalización y dominio logarítmico.',
+  },
+  {
+    id: 'lectura_copiado',
+    label: 'Lectura y copiado',
+    corto: 'Lectura / copiado',
+    descripcion: 'Transposición de signos, omisión de corchetes o pérdida de un término entre pasos.',
+  },
+];
+
+export interface CursoMeta {
+  id: CursoESO;
+  nombre: string;
+  corto: string;
+  etapa: string;
+  subtitulo: string;
+  objetivo: string;
+  normativa: string;
+  competencias: string[];
+  saberes: string[];
+  barreras: string[];
+  diagnostico?: boolean;
+}
+
+export const CURSOS_META: CursoMeta[] = [
+  {
+    id: 'primaria6',
+    nombre: 'Salto 6.º Primaria → 1.º ESO',
+    corto: '6.º → 1.º',
+    etapa: 'Evaluación diagnóstica',
+    subtitulo: 'Naturales, decimales positivos y paréntesis simples',
+    objetivo: 'Asegurar la jerarquía elemental en ℕ antes de introducir números negativos, corchetes y la regla de los signos.',
+    normativa: 'RD 157/2022 (6.º Primaria)',
+    competencias: ['CE1: Estrategias y razonamiento', 'CE2: Estimación y coherencia'],
+    saberes: [
+      'Números naturales (ℕ) y decimales positivos hasta las milésimas.',
+      'Fracciones positivas con igual denominador o m.c.m. sencillo.',
+      'Jerarquía elemental con paréntesis simples de un solo nivel.',
+      'Potencias como multiplicación repetida: cuadrados (n²) y cubos (n³).',
+    ],
+    barreras: [
+      'Sin números negativos (ℤ) ni restas tipo 3 − 7.',
+      'Sin corchetes [ ] ni llaves { } anidados.',
+      'Sin exponentes negativos ni fracciones negativas.',
+    ],
+    diagnostico: true,
+  },
+  {
+    id: '1eso',
+    nombre: '1.º ESO',
+    corto: '1.º ESO',
+    etapa: 'Secundaria Obligatoria',
+    subtitulo: 'Enteros (ℤ), jerarquía con corchetes y potencias naturales',
+    objetivo: 'Dominar la regla de los signos, la anidación de paréntesis y corchetes, las potencias de exponente natural y las raíces cuadradas exactas.',
+    normativa: 'RD 217/2022 (Saberes A)',
+    competencias: ['CE1', 'CE2', 'CE4: Descomposición paso a paso'],
+    saberes: [
+      'Números enteros (ℤ): recta numérica, valor absoluto y regla de los signos.',
+      'Jerarquía formal con paréntesis ( ) y corchetes [ ].',
+      'Potencias de base entera y exponente natural (aⁿ, n ∈ ℕ).',
+      'Raíz cuadrada exacta de enteros positivos y fracciones básicas.',
+    ],
+    barreras: [
+      'No se dan potencias de exponente negativo (a⁻ⁿ).',
+      'No se dan fracciones complejas de distinto signo.',
+      'No se dan raíces de números negativos ni simplificación de radicales no exactos.',
+    ],
+  },
+  {
+    id: '2eso',
+    nombre: '2.º ESO',
+    corto: '2.º ESO',
+    etapa: 'Secundaria Obligatoria',
+    subtitulo: 'Racionales (ℚ), generatriz, exponente negativo y notación científica básica',
+    objetivo: 'Operar fracciones con signo, transformar decimales a fracción generatriz y aplicar potencias de exponente entero negativo.',
+    normativa: 'RD 217/2022 (Saberes A)',
+    competencias: ['CE1', 'CE2', 'CE4'],
+    saberes: [
+      'Números racionales (ℚ) positivos y negativos en operaciones combinadas.',
+      'Fracción generatriz: decimal exacto, periódico puro y periódico mixto.',
+      'Potencias de exponente entero negativo (a⁻ⁿ = 1/aⁿ) y propiedades de misma base.',
+      'Notación científica básica (potencias de base 10) y castillos de fracciones.',
+    ],
+    barreras: [
+      'No se dan sumas de radicales no semejantes (√2 + √3).',
+      'No se opera con irracionales explícitos (π, e) fuera de geometría.',
+      'No se dan intervalos ni desigualdades algebraicas en la recta real.',
+    ],
+  },
+  {
+    id: '3eso',
+    nombre: '3.º ESO',
+    corto: '3.º ESO',
+    etapa: 'Secundaria Obligatoria',
+    subtitulo: 'Reales (ℝ), radicales, exponente fraccionario y notación científica avanzada',
+    objetivo: 'Integrar potencias de exponente fraccionario, extracción/introducción de radicales, intervalos y notación científica con distinto exponente.',
+    normativa: 'RD 217/2022 (Saberes A)',
+    competencias: ['CE1', 'CE2', 'CE4'],
+    saberes: [
+      'Reales (ℝ): clasificación en ℚ e irracionales, aproximación y errores.',
+      'Recta real, intervalos (abiertos, cerrados, semiabiertos) y valor absoluto.',
+      'Potencias con exponente fraccionario: a^(m/n) = ⁿ√(aᵐ).',
+      'Operaciones combinadas con radicales y notación científica avanzada.',
+    ],
+    barreras: [
+      'No se da racionalización de denominadores complejos (binomios con raíces).',
+      'No se dan logaritmos ni sus propiedades operatorias.',
+      'No se dan números complejos (ℂ).',
+    ],
+  },
+  {
+    id: '4eso_a',
+    nombre: '4.º ESO · Mat. A',
+    corto: '4.º A',
+    etapa: 'Opción Aplicadas',
+    subtitulo: 'Cálculo financiero, porcentajes encadenados y notación científica aplicada',
+    objetivo: 'Resolver operaciones financieras combinadas, interés simple y compuesto A = C·(1+r)ᵗ y estimación de errores en contextos reales.',
+    normativa: 'RD 217/2022 (Matemáticas A)',
+    competencias: ['CE1', 'CE2', 'CE4'],
+    saberes: [
+      'Porcentajes encadenados, índices de variación y descuentos/recargos sucesivos.',
+      'Interés simple e interés compuesto: A = C · (1 + r)ᵗ.',
+      'Notación científica aplicada a contextos tecnológicos y sociales.',
+      'Estimación, redondeo y análisis de error absoluto y relativo.',
+    ],
+    barreras: [
+      'No se profundiza en la formalización de la racionalización.',
+      'No se dan logaritmos teóricos ni números complejos (ℂ).',
+    ],
+  },
+  {
+    id: '4eso_b',
+    nombre: '4.º ESO · Mat. B',
+    corto: '4.º B',
+    etapa: 'Opción Académicas',
+    subtitulo: 'Racionalización completa (monomio, índice n y conjugado) y logaritmos',
+    objetivo: 'Dominar la racionalización de denominadores, operaciones con radicales de distinto índice y propiedades/cambio de base en logaritmos.',
+    normativa: 'RD 217/2022 (Matemáticas B)',
+    competencias: ['CE1', 'CE2', 'CE4'],
+    saberes: [
+      'Racionalización tipo a/√b, índice n y binomios con conjugado a/(√b ± √c).',
+      'Definición y propiedades de logaritmos (producto, cociente, potencia).',
+      'Cambio de base logarítmica: log_a(b) = log(b)/log(a).',
+      'Control estricto de dominio real en raíces y logaritmos.',
+    ],
+    barreras: [
+      'No se dan números complejos (ℂ), reservados a 1.º de Bachillerato.',
+      'No se dan demostraciones analíticas de teoría de grupos o anillos.',
+    ],
+  },
+];
+
+export const CURSOS_IDS: CursoESO[] = ['primaria6', '1eso', '2eso', '3eso', '4eso_a', '4eso_b'];
