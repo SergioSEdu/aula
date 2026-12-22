@@ -273,7 +273,7 @@ export default function App() {
             }}
             className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Sergio S. Edu
+            Aula
           </button>
 
           {!enSeccionMates ? (
@@ -450,7 +450,7 @@ export default function App() {
                   Entender cada paso, a tu ritmo y en un entorno seguro.
                 </h1>
                 <p className="text-base md:text-lg text-slate-600 leading-relaxed max-w-xl">
-                  Bienvenido a <strong>Sergio S. Edu</strong>, el espacio de recursos interactivos para aprender desde el razonamiento, detectar los fallos más habituales y repasar por curso o por tema sin anuncios ni registro.
+                  Un espacio de recursos interactivos para aprender desde el razonamiento, detectar los fallos más habituales y repasar por curso o por tema sin anuncios ni registro.
                 </p>
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
@@ -620,7 +620,7 @@ export default function App() {
                   onClick={() => setVista('portada')}
                   className="hover:text-slate-900 underline underline-offset-4 cursor-pointer"
                 >
-                  Sergio S. Edu
+                  Aula
                 </button>
                 <span aria-hidden="true">/</span>
                 <span className="font-medium text-slate-900">Matemáticas</span>
@@ -787,7 +787,7 @@ export default function App() {
                   onClick={() => setVista('portada')}
                   className="hover:text-slate-900 underline underline-offset-4 cursor-pointer"
                 >
-                  Sergio S. Edu
+                  Aula
                 </button>
                 <span aria-hidden="true">/</span>
                 <button
@@ -946,7 +946,7 @@ export default function App() {
                   onClick={() => setVista('portada')}
                   className="hover:text-slate-900 underline underline-offset-4 cursor-pointer"
                 >
-                  Sergio S. Edu
+                  Aula
                 </button>
                 <span aria-hidden="true">/</span>
                 <button
