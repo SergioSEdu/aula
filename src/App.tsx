@@ -1017,7 +1017,7 @@ export default function App() {
                     >
                       Todos
                     </button>
-                    {NIVELES_DIFICULTAD.map((nivel) => (
+                    {NIVELES_DIFICULTAD.filter((nivel) => nivel.id !== 'superior').map((nivel) => (
                       <button
                         key={nivel.id}
                         type="button"

@@ -6,9 +6,17 @@
 
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { obtenerBancoCompleto } from '../src/data/bankGenerator';
-import type { EjercicioCombinado, PasoResolucion } from '../src/types/contract';
+import {
+  CURSOS_IDS,
+  NIVELES_DIFICULTAD,
+  type EjercicioCombinado,
+  type PasoResolucion,
+  type ResumenCursoAuditoria,
+} from '../src/types/contract';
 import { auditarBancoCurricular, ejecutarAuditoriaAdversarial } from '../src/utils/auditor';
 import { maxSeveridad } from '../src/utils/curricularRules';
 
@@ -369,5 +377,171 @@ describe('Regresión sobre los 699 ejercicios reales y casos señalados', () => 
     for (const id of ['4B-D18', '4B-D21', '4B-D23', '4B-D25', '4B-D26']) {
       assert.ok(byId(id).some((i) => i.reglaId === '4B-TECHO-CURRICULAR' && i.severidad === 'not_verified'), id);
     }
+  });
+});
+
+describe('Fase 4C: separación visible/interna, falsos positivos y métricas', () => {
+  const bank = obtenerBancoCompleto();
+  const rep = ejecutarAuditoriaAdversarial();
+
+  it('corrige falso positivo de Abs en P6-012, P6-024 y P6-036 sin borrar *_sympy', () => {
+    for (const id of ['P6-012', 'P6-024', 'P6-036']) {
+      const ej = bank.find((e) => e.id === id);
+      assert.ok(ej, `Debe existir ${id}`);
+      assert.ok(ej.expresion_sympy.includes('Abs('), `${id} conserva Abs en expresion_sympy`);
+      const inc = (rep.incidenciasCurriculares ?? []).filter((i) => i.idEjercicio === id);
+      assert.equal(inc.length, 0, `${id} no debe generar incidencias curriculares`);
+      const obs = (rep.observacionesTecnicasInternas ?? []).filter((o) => o.idEjercicio === id);
+      assert.ok(obs.length >= 1, `${id} debe quedar registrado en observacionesTecnicasInternas`);
+    }
+  });
+
+  it('separa correctamente sqrt interno de ? visible en P6-D17', () => {
+    const ej = bank.find((e) => e.id === 'P6-D17');
+    assert.ok(ej);
+    const inc = (rep.incidenciasCurriculares ?? []).filter((i) => i.idEjercicio === 'P6-D17');
+    const obs = (rep.observacionesTecnicasInternas ?? []).filter((o) => o.idEjercicio === 'P6-D17');
+    assert.ok(inc.some((i) => i.severidad === 'not_verified'), 'P6-D17 conserva not_verified por ? visible');
+    assert.ok(obs.some((o) => o.reglaId === 'P6-RAD-LOG-INCOGNITA' && o.campo === 'expresion_sympy'));
+    assert.ok(!inc.some((i) => i.campo === 'expresion_sympy'));
+  });
+
+  it('distingue representación interna vs visible en prueba sintética', () => {
+    const soloInterno = ejercicioBase({
+      id: 'T-ABS-INT',
+      curso: 'primaria6',
+      expresion_texto: '1/4 vs 5/6',
+      expresion_latex: '\\frac{1}{4} \\text{ vs } \\frac{5}{6}',
+      expresion_sympy: 'Abs(Rational(1,4) - Rational(5,6))',
+      solucion_texto: '5/6 > 1/4',
+      solucion_latex: '\\frac{5}{6} > \\frac{1}{4}',
+      solucion_sympy: 'Abs(Rational(5,6) - Rational(1,4))',
+    });
+    const repInt = auditarBancoCurricular([soloInterno]);
+    assert.equal(repInt.totalIncidenciasCurriculares, 0);
+    assert.equal(repInt.ejerciciosConIncidencias, 0);
+    assert.ok((repInt.observacionesTecnicasInternas?.length ?? 0) >= 1);
+
+    const visible = ejercicioBase({
+      id: 'T-ABS-VIS',
+      curso: 'primaria6',
+      expresion_texto: '|4 - 9|',
+      expresion_latex: '|4 - 9|',
+      expresion_sympy: 'Abs(4 - 9)',
+    });
+    const repVis = auditarBancoCurricular([visible]);
+    assert.ok((repVis.advertenciasCurriculares ?? 0) >= 1);
+    assert.ok(repVis.incidenciasCurriculares?.some((i) => i.reglaId === 'P6-VALOR-ABSOLUTO'));
+  });
+
+  it('cuadra exactamente todas las métricas globales y por curso', () => {
+    const sevMax = rep.ejerciciosPorSeveridadMaxima;
+    assert.ok(sevMax);
+    assert.equal(
+      sevMax.ok + sevMax.warning + sevMax.error + sevMax.not_verified,
+      rep.totalAnalizados
+    );
+    assert.equal(
+      rep.totalIncidenciasCurriculares,
+      (rep.erroresCurriculares ?? 0) +
+        (rep.advertenciasCurriculares ?? 0) +
+        (rep.noVerificadosCurriculares ?? 0)
+    );
+    assert.ok((rep.ejerciciosConIncidencias ?? 0) <= (rep.totalIncidenciasCurriculares ?? 0));
+    assert.equal(
+      rep.ejerciciosConIncidencias,
+      sevMax.warning + sevMax.error + sevMax.not_verified
+    );
+    assert.ok(typeof rep.reglasNoVerificadas === 'number');
+    assert.equal(rep.fuenteCurricular, 'provisional');
+
+    const resumen = rep.resumenPorCurso;
+    if (!resumen) {
+      assert.fail('resumenPorCurso debe estar definido');
+    }
+    let sumTotal = 0;
+    let sumEjInc = 0;
+    let sumInc = 0;
+    let sumObs = 0;
+    let sumCand = 0;
+    let sumDom = 0;
+    for (const c of CURSOS_IDS) {
+      const resCurso: ResumenCursoAuditoria = resumen[c];
+      assert.equal(
+        resCurso.ok + resCurso.warning + resCurso.error + resCurso.not_verified,
+        resCurso.total
+      );
+      assert.equal(
+        resCurso.totalIncidencias,
+        resCurso.incidenciasError + resCurso.incidenciasWarning + resCurso.incidenciasNotVerified
+      );
+      sumTotal += resCurso.total;
+      sumEjInc += resCurso.ejerciciosConIncidencias;
+      sumInc += resCurso.totalIncidencias;
+      sumObs += resCurso.observacionesInternas;
+      sumCand += resCurso.candidatosSuperior;
+      sumDom += resCurso.trampasDominio;
+    }
+    assert.equal(sumTotal, rep.totalAnalizados);
+    assert.equal(sumEjInc, rep.ejerciciosConIncidencias);
+    assert.equal(sumInc, rep.totalIncidenciasCurriculares);
+    assert.equal(sumObs, rep.observacionesTecnicasInternas?.length ?? 0);
+    assert.equal(sumCand, rep.candidatosSuperior?.length ?? 0);
+    assert.equal(sumDom, rep.casosDominioDetectados);
+  });
+
+  it('agrupa correctamente múltiples incidencias de distinta severidad en un mismo ejercicio', () => {
+    const multi = ejercicioBase({
+      id: 'T-MULTI',
+      curso: 'primaria6',
+      expresion_texto: '(-2) + ((3 + 1) · 2) + ?',
+      expresion_latex: '(-2) + ((3 + 1) \\cdot 2) + ?',
+      expresion_sympy: '(-2) + ((3 + 1) * 2)',
+    });
+    const r = auditarBancoCurricular([multi]);
+    assert.equal(r.totalAnalizados, 1);
+    assert.equal(r.ejerciciosConIncidencias, 1);
+    assert.ok((r.totalIncidenciasCurriculares ?? 0) >= 2);
+    assert.equal(r.ejerciciosPorSeveridadMaxima?.error, 1);
+    assert.equal(r.ejerciciosPorSeveridadMaxima?.warning, 0);
+    assert.equal(r.ejerciciosPorSeveridadMaxima?.not_verified, 0);
+    assert.equal(r.ejerciciosPorSeveridadMaxima?.ok, 0);
+  });
+
+  it('mantiene los 3 candidatos Superior sin reclasificar automáticamente ningún ejercicio', () => {
+    const ids = (rep.candidatosSuperior ?? []).map((c) => c.idEjercicio).sort();
+    assert.deepEqual(ids, ['3ESO-D21', 'P6-D16', 'P6-D24']);
+    for (const id of ids) {
+      const ej = bank.find((e) => e.id === id);
+      assert.ok(ej);
+      assert.notEqual(ej.dificultad, 'superior', `${id} no debe reclasificarse automáticamente`);
+    }
+  });
+
+  it('oculta Superior únicamente en el selector del alumnado y lo conserva en tipos y TeacherPanel', () => {
+    assert.ok(NIVELES_DIFICULTAD.some((n) => n.id === 'superior'));
+    assert.deepEqual(
+      NIVELES_DIFICULTAD.filter((n) => n.id !== 'superior').map((n) => n.id),
+      ['inicial', 'basico', 'intermedio', 'avanzado', 'experto']
+    );
+
+    const root = path.resolve(import.meta.dirname, '..');
+    const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+    const teacherSrc = fs.readFileSync(path.join(root, 'src/components/TeacherPanel.tsx'), 'utf8');
+
+    assert.ok(
+      appSrc.includes("NIVELES_DIFICULTAD.filter((nivel) => nivel.id !== 'superior').map((nivel) =>"),
+      'App.tsx debe filtrar superior del selector del alumnado'
+    );
+    assert.ok(appSrc.includes('Filtrar por modalidad'), 'App.tsx debe conservar el filtro de modalidad');
+    assert.ok(teacherSrc.includes('Candidatos Superior'), 'TeacherPanel debe seguir mostrando Superior');
+    assert.ok(
+      teacherSrc.includes('Observaciones técnicas internas'),
+      'TeacherPanel debe mostrar observaciones internas separadas'
+    );
+    assert.ok(
+      teacherSrc.includes('Ejercicios por severidad máxima'),
+      'TeacherPanel debe mostrar severidades máximas'
+    );
   });
 });

@@ -13,6 +13,7 @@ import type {
   CursoESO,
   EjercicioCombinado,
   IncidenciaCurricular,
+  ObservacionTecnicaInterna,
   SeveridadCurricular,
   TipoHallazgoAuditoria,
 } from '../types/contract';
@@ -37,6 +38,8 @@ export function maxSeveridad(
 export interface FragmentoCampo {
   campo: CampoAuditado;
   tipo: 'matematico' | 'prosa';
+  /** Distingue el contenido mostrado al alumnado de representaciones internas (*_sympy). */
+  representacion: 'visible' | 'interna';
   etiqueta: string;
   texto: string;
 }
@@ -46,6 +49,8 @@ export interface ContextoEvaluacion {
   fragmentos: FragmentoCampo[];
   matematicos: FragmentoCampo[];
   prosa: FragmentoCampo[];
+  /** Observaciones técnicas exclusivas de campos internos (*_sympy), no curriculares. */
+  observacionesInternas: ObservacionTecnicaInterna[];
   alcanceInferido: AlcanceCurricular;
   esTrampaDominio: boolean;
   fuenteEstadoDefecto: 'provisional' | 'documentada';
@@ -100,33 +105,34 @@ export function extraerFragmentos(e: EjercicioCombinado): FragmentoCampo[] {
     campo: CampoAuditado,
     tipo: 'matematico' | 'prosa',
     etiqueta: string,
-    valor: string | undefined
+    valor: string | undefined,
+    representacion: 'visible' | 'interna' = 'visible'
   ) => {
     if (valor && valor.trim().length > 0) {
-      out.push({ campo, tipo, etiqueta, texto: valor });
+      out.push({ campo, tipo, representacion, etiqueta, texto: valor });
     }
   };
 
-  push('expresion_texto', 'matematico', 'expresion_texto', e.expresion_texto);
-  push('expresion_latex', 'matematico', 'expresion_latex', e.expresion_latex);
-  push('expresion_sympy', 'matematico', 'expresion_sympy', e.expresion_sympy);
-  push('solucion_texto', 'matematico', 'solucion_texto', e.solucion_texto);
-  push('solucion_latex', 'matematico', 'solucion_latex', e.solucion_latex);
-  push('solucion_sympy', 'matematico', 'solucion_sympy', e.solucion_sympy);
+  push('expresion_texto', 'matematico', 'expresion_texto', e.expresion_texto, 'visible');
+  push('expresion_latex', 'matematico', 'expresion_latex', e.expresion_latex, 'visible');
+  push('expresion_sympy', 'matematico', 'expresion_sympy', e.expresion_sympy, 'interna');
+  push('solucion_texto', 'matematico', 'solucion_texto', e.solucion_texto, 'visible');
+  push('solucion_latex', 'matematico', 'solucion_latex', e.solucion_latex, 'visible');
+  push('solucion_sympy', 'matematico', 'solucion_sympy', e.solucion_sympy, 'interna');
 
-  push('bloque', 'prosa', 'bloque', e.bloque);
-  push('contexto', 'prosa', 'contexto', e.contexto);
-  push('pista', 'prosa', 'pista', e.pista);
-  push('reflexion_final', 'prosa', 'reflexion_final', e.reflexion_final);
-  push('trampa_habitual', 'prosa', 'trampa_habitual', e.trampa_habitual);
-  push('control_dominio', 'prosa', 'control_dominio', e.control_dominio?.detalle);
+  push('bloque', 'prosa', 'bloque', e.bloque, 'visible');
+  push('contexto', 'prosa', 'contexto', e.contexto, 'visible');
+  push('pista', 'prosa', 'pista', e.pista, 'visible');
+  push('reflexion_final', 'prosa', 'reflexion_final', e.reflexion_final, 'visible');
+  push('trampa_habitual', 'prosa', 'trampa_habitual', e.trampa_habitual, 'visible');
+  push('control_dominio', 'prosa', 'control_dominio', e.control_dominio?.detalle, 'interna');
 
   if (Array.isArray(e.pasos)) {
     for (const p of e.pasos) {
       const pref = `paso ${p.orden}`;
-      push('pasos', 'matematico', `${pref}.expresion_texto`, p.expresion_texto);
-      push('pasos', 'matematico', `${pref}.expresion_latex`, p.expresion_latex);
-      push('pasos', 'matematico', `${pref}.expresion_sympy`, p.expresion_sympy);
+      push('pasos', 'matematico', `${pref}.expresion_texto`, p.expresion_texto, 'visible');
+      push('pasos', 'matematico', `${pref}.expresion_latex`, p.expresion_latex, 'visible');
+      push('pasos', 'matematico', `${pref}.expresion_sympy`, p.expresion_sympy, 'interna');
       push('pasos', 'prosa', `${pref}.regla`, p.regla);
       push('pasos', 'prosa', `${pref}.por_que`, p.por_que);
       push('pasos', 'prosa', `${pref}.por_que_no`, p.por_que_no);
@@ -457,22 +463,43 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     fuenteEstado: 'provisional',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
+      let obsInternaRegistrada = false;
       for (const f of ctx.matematicos) {
-        if (/\bAbs\s*\(/.test(f.texto)) {
+        if (f.representacion === 'interna') {
+          if (!obsInternaRegistrada && /\bAbs\s*\(/.test(f.texto)) {
+            obsInternaRegistrada = true;
+            // Representación interna (*_sympy): se registra como observación técnica,
+            // NO como incidencia curricular si no se expone al alumnado.
+            ctx.observacionesInternas.push({
+              idEjercicio: ctx.ejercicio.id,
+              curso: ctx.ejercicio.curso,
+              campo: f.campo,
+              reglaId: this.id,
+              evidencia: recortarEvidencia(`${f.etiqueta}: ${f.texto}`),
+              descripcion: 'Uso interno de Abs(...) en representación simbólica de verificación.',
+              motivo: 'El alumnado no visualiza ni necesita aplicar valor absoluto para resolver el ejercicio.',
+            });
+          }
+          continue;
+        }
+        const matchVisible =
+          f.texto.match(/\bAbs\s*\([^)]*\)/) ?? f.texto.match(/\|\s*\d+\s*[−-]\s*\d+\s*\|/);
+        if (matchVisible) {
           out.push(
             crearIncidencia(ctx, f.campo, this, {
-              evidencia: `${f.etiqueta}: ${f.texto}`,
-              descripcion: 'Uso interno de Abs(...) en ejercicio de 6.º Primaria.',
+              evidencia: `${f.etiqueta}: ${matchVisible[0]}`,
+              descripcion: 'Uso visible de valor absoluto en ejercicio de 6.º Primaria.',
               severidad: 'warning',
-              tipo: 'aviso_didactico',
-              justificacion: 'El valor absoluto formal pertenece a 1.º ESO; aquí se usa para expresar una diferencia positiva.',
-              recomendacion: 'Evitar exponer |a − b| al alumnado y restar siempre el valor mayor menos el menor.',
+              tipo: 'incidencia_curricular',
+              justificacion: 'El valor absoluto formal pertenece a 1.º ESO.',
+              recomendacion: 'Evitar exponer valor absoluto al alumnado y restar siempre el mayor menos el menor.',
             })
           );
           break;
         }
       }
       for (const f of ctx.prosa) {
+        if (f.representacion === 'interna') continue;
         const m = f.texto.match(/\|\s*\d+\s*[−-]\s*\d+\s*\|/);
         if (m) {
           out.push(
@@ -516,23 +543,28 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
           break;
         }
         if (RE_RADICAL.test(f.texto)) {
-          const soloInterno = f.etiqueta.endsWith('_sympy');
+          if (f.representacion === 'interna') {
+            ctx.observacionesInternas.push({
+              idEjercicio: ctx.ejercicio.id,
+              curso: ctx.ejercicio.curso,
+              campo: f.campo,
+              reglaId: this.id,
+              evidencia: recortarEvidencia(`${f.etiqueta}: ${f.texto}`),
+              descripcion: 'Raíz empleada únicamente en expresión SymPy interna de verificación en 6.º Primaria.',
+              motivo: 'El enunciado visible plantea un razonamiento inverso con «?» sin mostrar radicales al alumnado.',
+            });
+            break;
+          }
           out.push(
             crearIncidencia(ctx, f.campo, this, {
               evidencia: `${f.etiqueta}: ${f.texto}`,
-              descripcion: soloInterno
-                ? 'Raíz empleada únicamente en expresión SymPy interna en 6.º Primaria.'
-                : 'Radical visible detectado en 6.º Primaria.',
-              severidad: soloInterno ? 'warning' : 'error',
-              tipo: soloInterno ? 'aviso_didactico' : 'incidencia_curricular',
-              justificacion: soloInterno
-                ? 'El enunciado no muestra radicales, pero el cálculo simbólico interno usa sqrt(...).'
-                : 'Las raíces cuadradas se introducen en 1.º ESO.',
-              recomendacion: soloInterno
-                ? 'Confirmar si el razonamiento inverso con ? se mantiene como ampliación de 6.º Primaria.'
-                : 'Reubicar en 1.º ESO (exactas) o 3.º ESO (no exactas).',
-              cursoReferenciaPropuesto: soloInterno ? undefined : '1eso',
-              candidatoSuperior: !soloInterno,
+              descripcion: 'Radical visible detectado en 6.º Primaria.',
+              severidad: 'error',
+              tipo: 'incidencia_curricular',
+              justificacion: 'Las raíces cuadradas se introducen en 1.º ESO.',
+              recomendacion: 'Reubicar en 1.º ESO (exactas) o 3.º ESO (no exactas).',
+              cursoReferenciaPropuesto: '1eso',
+              candidatoSuperior: true,
             })
           );
           break;

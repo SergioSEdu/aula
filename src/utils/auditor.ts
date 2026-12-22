@@ -10,6 +10,7 @@ import {
   type EjercicioCombinado,
   type HallazgoAuditoria,
   type IncidenciaCurricular,
+  type ObservacionTecnicaInterna,
   type ReporteAuditoria,
   type ResumenCursoAuditoria,
   type SeveridadCurricular,
@@ -26,10 +27,16 @@ function crearResumenCursoVacio(curso: CursoESO): ResumenCursoAuditoria {
   return {
     curso,
     total: 0,
+    ejerciciosConIncidencias: 0,
+    totalIncidencias: 0,
     ok: 0,
     warning: 0,
     error: 0,
     not_verified: 0,
+    incidenciasError: 0,
+    incidenciasWarning: 0,
+    incidenciasNotVerified: 0,
+    observacionesInternas: 0,
     trampasDominio: 0,
     candidatosSuperior: 0,
   };
@@ -56,11 +63,20 @@ export function auditarBancoCurricular(
 
   const hallazgos: HallazgoAuditoria[] = [];
   const incidenciasCurriculares: IncidenciaCurricular[] = [];
+  const observacionesTecnicasInternas: ObservacionTecnicaInterna[] = [];
   const candidatosSuperior: CandidatoSuperior[] = [];
+  const reglasNoVerificadasSet = new Set<string>();
 
   const resumenPorCurso = Object.fromEntries(
     CURSOS_IDS.map((c) => [c, crearResumenCursoVacio(c)])
   ) as Record<CursoESO, ResumenCursoAuditoria>;
+
+  const ejerciciosPorSeveridadMaxima: Record<SeveridadCurricular, number> = {
+    ok: 0,
+    warning: 0,
+    error: 0,
+    not_verified: 0,
+  };
 
   const vistos = new Map<string, number>();
   const colisionesIds: string[] = [];
@@ -71,6 +87,7 @@ export function auditarBancoCurricular(
   let erroresCurriculares = 0;
   let advertenciasCurriculares = 0;
   let noVerificadosCurriculares = 0;
+  let ejerciciosConIncidencias = 0;
   let severidadCurricularGlobal: SeveridadCurricular = 'ok';
   let avisos = 0;
 
@@ -170,11 +187,13 @@ export function auditarBancoCurricular(
 
     // Evaluación curricular sobre todos los campos relevantes
     const fragmentos = extraerFragmentos(ej);
+    const obsInternasEj: ObservacionTecnicaInterna[] = [];
     const ctx = {
       ejercicio: ej,
       fragmentos,
       matematicos: fragmentos.filter((f) => f.tipo === 'matematico'),
       prosa: fragmentos.filter((f) => f.tipo === 'prosa'),
+      observacionesInternas: obsInternasEj,
       alcanceInferido: inferirAlcanceEvaluacion(ej),
       esTrampaDominio,
       fuenteEstadoDefecto: fuenteCurricular,
@@ -186,18 +205,34 @@ export function auditarBancoCurricular(
       hallazgosEj.push(...regla.evaluar(ctx));
     }
 
+    if (obsInternasEj.length > 0) {
+      observacionesTecnicasInternas.push(...obsInternasEj);
+    }
+
+    const resCurso = resumenPorCurso[ej.curso] ?? crearResumenCursoVacio(ej.curso);
+    resCurso.observacionesInternas += obsInternasEj.length;
+
     let sevEj: SeveridadCurricular = 'ok';
     for (const inc of hallazgosEj) {
       sevEj = maxSeveridad(sevEj, inc.severidad);
       severidadCurricularGlobal = maxSeveridad(severidadCurricularGlobal, inc.severidad);
       incidenciasCurriculares.push(inc);
 
-      if (inc.severidad === 'error') erroresCurriculares++;
-      else if (inc.severidad === 'warning') {
+      if (inc.severidad !== 'ok') {
+        resCurso.totalIncidencias++;
+      }
+
+      if (inc.severidad === 'error') {
+        erroresCurriculares++;
+        resCurso.incidenciasError++;
+      } else if (inc.severidad === 'warning') {
         advertenciasCurriculares++;
+        resCurso.incidenciasWarning++;
         avisos++;
       } else if (inc.severidad === 'not_verified') {
         noVerificadosCurriculares++;
+        resCurso.incidenciasNotVerified++;
+        reglasNoVerificadasSet.add(inc.reglaId);
       }
 
       hallazgos.push({
@@ -210,6 +245,11 @@ export function auditarBancoCurricular(
         idReferencia: `${inc.idEjercicio} (${inc.reglaId})`,
         mensaje: `${inc.descripcion} — ${inc.evidencia}`,
       });
+    }
+
+    if (hallazgosEj.some((h) => h.severidad !== 'ok')) {
+      ejerciciosConIncidencias++;
+      resCurso.ejerciciosConIncidencias++;
     }
 
     if (config.incluirOk && hallazgosEj.length === 0) {
@@ -229,9 +269,9 @@ export function auditarBancoCurricular(
       });
     }
 
-    const resCurso = resumenPorCurso[ej.curso] ?? crearResumenCursoVacio(ej.curso);
     resCurso.total++;
     resCurso[sevEj]++;
+    ejerciciosPorSeveridadMaxima[sevEj]++;
     if (esTrampaDominio) resCurso.trampasDominio++;
 
     // Propuesta de candidatura a nivel SUPERIOR solo si es matemáticamente limpio
@@ -371,6 +411,9 @@ export function auditarBancoCurricular(
     mensaje: `Contexto: ${conContexto} · Pista: ${conPista} · Reflexión final: ${conReflexion} · Camino alternativo: ${conAlternativo} · Media de pasos: ${(totalPasos / Math.max(1, ejercicios.length)).toFixed(2)}.`,
   });
 
+  const totalIncidenciasCurriculares =
+    erroresCurriculares + advertenciasCurriculares + noVerificadosCurriculares;
+
   // Resumen curricular honesto (jamás emite 'ok' fijo cuando hay incidencias)
   hallazgos.push({
     severidad: mapearSeveridadHallazgo(severidadCurricularGlobal),
@@ -385,7 +428,7 @@ export function auditarBancoCurricular(
         : undefined,
     idReferencia: 'Resumen de barreras curriculares',
     mensaje:
-      `Errores: ${erroresCurriculares} · Avisos: ${advertenciasCurriculares} · Sin verificar: ${noVerificadosCurriculares} · Candidatos a Superior: ${candidatosSuperior.length}` +
+      `Ejercicios con incidencias: ${ejerciciosConIncidencias}/${ejercicios.length} · Incidencias individuales: ${totalIncidenciasCurriculares} (errores: ${erroresCurriculares}, avisos: ${advertenciasCurriculares}, sin verificar: ${noVerificadosCurriculares}) · Reglas sin verificar: ${reglasNoVerificadasSet.size} · Obs. internas (*_sympy): ${observacionesTecnicasInternas.length} · Candidatos a Superior: ${candidatosSuperior.length}` +
       (fuenteCurricular === 'provisional'
         ? ' (reglas provisionales; falta el documento curricular ampliado en el repositorio).'
         : '.'),
@@ -436,10 +479,15 @@ export function auditarBancoCurricular(
     materia,
     fuenteCurricular,
     severidadCurricularGlobal,
+    ejerciciosConIncidencias,
+    totalIncidenciasCurriculares,
+    ejerciciosPorSeveridadMaxima,
+    reglasNoVerificadas: reglasNoVerificadasSet.size,
     erroresCurriculares,
     advertenciasCurriculares,
     noVerificadosCurriculares,
     incidenciasCurriculares,
+    observacionesTecnicasInternas,
     candidatosSuperior,
     resumenPorCurso,
   };

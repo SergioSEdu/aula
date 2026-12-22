@@ -92,6 +92,16 @@ export type TipoHallazgoAuditoria =
   | 'falta_informacion'
   | 'error_estructural';
 
+export interface ObservacionTecnicaInterna {
+  idEjercicio: string;
+  curso: CursoESO;
+  campo: CampoAuditado;
+  reglaId: string;
+  evidencia: string;
+  descripcion: string;
+  motivo: string;
+}
+
 export interface IncidenciaCurricular {
   idEjercicio: string;
   curso: CursoESO;
@@ -124,10 +134,16 @@ export interface CandidatoSuperior {
 export interface ResumenCursoAuditoria {
   curso: CursoESO;
   total: number;
+  ejerciciosConIncidencias: number;
+  totalIncidencias: number;
   ok: number;
   warning: number;
   error: number;
   not_verified: number;
+  incidenciasError: number;
+  incidenciasWarning: number;
+  incidenciasNotVerified: number;
+  observacionesInternas: number;
   trampasDominio: number;
   candidatosSuperior: number;
 }
@@ -272,14 +288,25 @@ export interface ReporteAuditoria {
   avisos: number;
   hallazgos: HallazgoAuditoria[];
   estado: 'APROBADO' | 'APROBADO CON LIMITACIONES' | 'PENDIENTE DE VALIDACIÓN';
-  /** Extensiones aditivas del auditor curricular (Fase 4B). */
+  /** Extensiones aditivas del auditor curricular (Fases 4B y 4C). */
   materia?: string;
   fuenteCurricular?: 'provisional' | 'documentada';
   severidadCurricularGlobal?: SeveridadCurricular;
+  /** Ejercicios distintos que presentan al menos 1 incidencia curricular (!== 'ok'). */
+  ejerciciosConIncidencias?: number;
+  /** Conteo de incidencias individuales (error + warning + not_verified). */
+  totalIncidenciasCurriculares?: number;
+  /** Conteo de ejercicios por severidad máxima alcanzada (suma = totalAnalizados). */
+  ejerciciosPorSeveridadMaxima?: Record<SeveridadCurricular, number>;
+  /** Número de reglas distintas que emitieron al menos un hallazgo not_verified. */
+  reglasNoVerificadas?: number;
+  /** Incidencias individuales por severidad. */
   erroresCurriculares?: number;
   advertenciasCurriculares?: number;
   noVerificadosCurriculares?: number;
   incidenciasCurriculares?: IncidenciaCurricular[];
+  /** Observaciones sobre representaciones internas (*_sympy) separadas de incidencias curriculares. */
+  observacionesTecnicasInternas?: ObservacionTecnicaInterna[];
   candidatosSuperior?: CandidatoSuperior[];
   resumenPorCurso?: Record<CursoESO, ResumenCursoAuditoria>;
 }

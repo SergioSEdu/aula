@@ -303,35 +303,33 @@ export function TeacherPanel({ scriptPythonContent, onVolver }: TeacherPanelProp
               </span>
             </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                <div className="text-xs text-slate-500">Ejercicios verificados</div>
+                <div className="text-xs text-slate-500">Ejercicios analizados</div>
                 <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
                   {reporte.totalAnalizados}
                 </div>
-              </div>
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                <div className="text-xs text-slate-500">IDs únicos</div>
-                <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
-                  {reporte.idsUnicos}
-                </div>
-              </div>
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                <div className="text-xs text-slate-500">Errores est./mat.</div>
-                <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
+                <div className="text-[11px] text-slate-500 mt-1">
+                  IDs únicos: {reporte.idsUnicos} · Est./mat.:{' '}
                   {reporte.fallosRacionales + reporte.erroresEstructurales + reporte.fallosPasos}
                 </div>
               </div>
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                <div className="text-xs text-slate-500">Errores curriculares</div>
+                <div className="text-xs text-slate-500">Ejercicios con ≥1 incidencia</div>
                 <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
-                  {reporte.erroresCurriculares ?? 0}
+                  {reporte.ejerciciosConIncidencias ?? 0}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  Distintos ({reporte.totalAnalizados - (reporte.ejerciciosConIncidencias ?? 0)} sin incidencias)
                 </div>
               </div>
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                <div className="text-xs text-slate-500">Sin verificar</div>
+                <div className="text-xs text-slate-500">Incidencias individuales</div>
                 <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
-                  {reporte.noVerificadosCurriculares ?? 0}
+                  {reporte.totalIncidenciasCurriculares ?? 0}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  Err: {reporte.erroresCurriculares ?? 0} · Avisos: {reporte.advertenciasCurriculares ?? 0} · Sin verif.: {reporte.noVerificadosCurriculares ?? 0}
                 </div>
               </div>
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
@@ -339,8 +337,87 @@ export function TeacherPanel({ scriptPythonContent, onVolver }: TeacherPanelProp
                 <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
                   {reporte.candidatosSuperior?.length ?? 0}
                 </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  Propuestas internas (oculto en selector alumnado)
+                </div>
+              </div>
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
+                <div className="text-xs text-slate-500">Trampas de dominio</div>
+                <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
+                  {reporte.casosDominioDetectados}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  Etiquetadas con control_dominio
+                </div>
+              </div>
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
+                <div className="text-xs text-slate-500">Reglas sin verificar</div>
+                <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
+                  {reporte.reglasNoVerificadas ?? 0}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  {reporte.noVerificadosCurriculares ?? 0} hallazgos not_verified
+                </div>
+              </div>
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg lg:col-span-2">
+                <div className="text-xs text-slate-500">Ejercicios por severidad máxima</div>
+                <div className="text-sm font-semibold text-slate-900 tabular-nums mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                  <span>OK: {reporte.ejerciciosPorSeveridadMaxima?.ok ?? 0}</span>
+                  <span>Aviso: {reporte.ejerciciosPorSeveridadMaxima?.warning ?? 0}</span>
+                  <span>Error: {reporte.ejerciciosPorSeveridadMaxima?.error ?? 0}</span>
+                  <span>Sin verificar: {reporte.ejerciciosPorSeveridadMaxima?.not_verified ?? 0}</span>
+                </div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  Observaciones técnicas internas (*_sympy, fuera de incidencias curriculares):{' '}
+                  {reporte.observacionesTecnicasInternas?.length ?? 0}
+                </div>
               </div>
             </div>
+
+            {reporte.resumenPorCurso && (
+              <div className="border border-slate-200 rounded-lg overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                    <tr>
+                      <th className="py-2 px-3 font-semibold">Curso</th>
+                      <th className="py-2 px-2 font-semibold text-right">Total</th>
+                      <th className="py-2 px-2 font-semibold text-right">Ej. c/inc.</th>
+                      <th className="py-2 px-2 font-semibold text-right">Inc. indiv.</th>
+                      <th className="py-2 px-2 font-semibold text-right">Máx. OK</th>
+                      <th className="py-2 px-2 font-semibold text-right">Máx. Aviso</th>
+                      <th className="py-2 px-2 font-semibold text-right">Máx. Err.</th>
+                      <th className="py-2 px-2 font-semibold text-right">Máx. S/V</th>
+                      <th className="py-2 px-2 font-semibold text-right">Obs. int.</th>
+                      <th className="py-2 px-2 font-semibold text-right">Dominio</th>
+                      <th className="py-2 px-3 font-semibold text-right">Cand. Sup.</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-800">
+                    {CURSOS_META.map((c) => {
+                      const r = reporte.resumenPorCurso?.[c.id];
+                      if (!r) return null;
+                      return (
+                        <tr key={c.id} className="tabular-nums">
+                          <td className="py-1.5 px-3 font-medium text-slate-900 whitespace-nowrap">
+                            {c.corto}
+                          </td>
+                          <td className="py-1.5 px-2 text-right">{r.total}</td>
+                          <td className="py-1.5 px-2 text-right">{r.ejerciciosConIncidencias}</td>
+                          <td className="py-1.5 px-2 text-right">{r.totalIncidencias}</td>
+                          <td className="py-1.5 px-2 text-right">{r.ok}</td>
+                          <td className="py-1.5 px-2 text-right">{r.warning}</td>
+                          <td className="py-1.5 px-2 text-right">{r.error}</td>
+                          <td className="py-1.5 px-2 text-right">{r.not_verified}</td>
+                          <td className="py-1.5 px-2 text-right">{r.observacionesInternas}</td>
+                          <td className="py-1.5 px-2 text-right">{r.trampasDominio}</td>
+                          <td className="py-1.5 px-3 text-right">{r.candidatosSuperior}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
             {reporte.candidatosSuperior && reporte.candidatosSuperior.length > 0 && (
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
