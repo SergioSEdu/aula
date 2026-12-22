@@ -1150,28 +1150,81 @@ function generar4ESOB(): EjercicioCombinado[] {
       const coef = a / p;
       const radInt = Math.pow(p, falta);
       const cStr = coef === 1 ? '' : `${coef}`;
-      out.push(
-        finalizeExercise({
-          id: `4B-${pad3(idx++)}`,
-          curso: '4eso_b',
-          dificultad: 'avanzado',
-          bloque: 'Racionalización índice n',
-          expresion_latex: `\\frac{${a}}{\\sqrt[${n}]{${p}^{${k}}}}`,
-          expresion_texto: `${a} / ^${n}√(${p}^${k})`,
-          expresion_sympy: `${a} / (${p}**(Rational(${k},${n})))`,
-          pasos: [
-            makeStep(1, `\\frac{${a}\\sqrt[${n}]{${radInt}}}{${p}}`, `${a}·^${n}√${radInt} / ${p}`, `Completar exponente hasta ${n}`, 'potencias', `Multiplicamos arriba y abajo por ^${n}√(${p}^${falta}).`, `No multipliques por ^${n}√(${p}^${k}).`, 'notacion_radicales_log', `${coef}*(${radInt})**(Rational(1,${n}))`),
-            makeStep(2, `${cStr}\\sqrt[${n}]{${radInt}}`, `${cStr}^${n}√${radInt}`, 'Simplificación final', 'mult_div', `Dividimos ${a}/${p} = ${coef}.`, 'Verifica que el exponente completo sume el índice.', 'notacion_radicales_log', `${coef}*(${radInt})**(Rational(1,${n}))`),
-          ],
-          solucion_latex: `${cStr}\\sqrt[${n}]{${radInt}}`,
-          solucion_texto: `${cStr}^${n}√${radInt}`,
-          solucion_sympy: `${coef}*(${radInt})**(Rational(1,${n}))`,
-          categoria_principal: 'notacion_radicales_log',
-          trampa_habitual: 'Usar el mismo radical en lugar de completar el exponente hasta el índice.',
-          origen: 'generado',
-          control_dominio: { tipo: 'valido', detalle: 'Denominador positivo.' },
-        })
-      );
+      const g = Number(bigGcd(BigInt(k), BigInt(n)));
+      if (g > 1) {
+        const nSimp = n / g;
+        const kSimp = k / g;
+        const faltaSimp = nSimp - kSimp;
+        const radIntSimp = Math.pow(p, faltaSimp);
+        const radSimpTex =
+          nSimp === 2 && kSimp === 1
+            ? `\\sqrt{${p}}`
+            : `\\sqrt[${nSimp}]{${p}${kSimp === 1 ? '' : `^{${kSimp}}`}}`;
+        const radSimpTxt =
+          nSimp === 2 && kSimp === 1
+            ? `√${p}`
+            : `^${nSimp}√${kSimp === 1 ? `${p}` : `(${p}^${kSimp})`}`;
+        const radConjTex =
+          nSimp === 2 && faltaSimp === 1
+            ? `\\sqrt{${p}}`
+            : `\\sqrt[${nSimp}]{${radIntSimp}}`;
+        const radConjTxt =
+          nSimp === 2 && faltaSimp === 1
+            ? `√${p}`
+            : `^${nSimp}√${radIntSimp}`;
+        const solSymPy =
+          nSimp === 2 && faltaSimp === 1
+            ? coef === 1
+              ? `sqrt(${p})`
+              : `${coef}*sqrt(${p})`
+            : `${coef}*(${radIntSimp})**(Rational(1,${nSimp}))`;
+        out.push(
+          finalizeExercise({
+            id: `4B-${pad3(idx++)}`,
+            curso: '4eso_b',
+            dificultad: 'avanzado',
+            bloque: 'Racionalización índice n',
+            expresion_latex: `\\frac{${a}}{\\sqrt[${n}]{${p}^{${k}}}}`,
+            expresion_texto: `${a} / ^${n}√(${p}^${k})`,
+            expresion_sympy: `${a} / (${p}**(Rational(${k},${n})))`,
+            pasos: [
+              makeStep(1, `\\frac{${a}}{${radSimpTex}}`, `${a} / ${radSimpTxt}`, 'Simplificar índice del radical', 'potencias', `Como m.c.d.(${k}, ${n}) = ${g}, simplificamos el índice: ^${n}√(${p}^${k}) = ${p}^(${k}/${n}) = ${p}^(${kSimp}/${nSimp}) = ${radSimpTxt}.`, `No racionalices directamente con ^${n}√(${p}^${falta}) sin simplificar antes el índice.`, 'notacion_radicales_log', `${a} / (${p}**(Rational(${kSimp},${nSimp})))`),
+              makeStep(2, `\\frac{${a}${radConjTex}}{${p}}`, `${a}·${radConjTxt} / ${p}`, `Completar exponente hasta ${nSimp}`, 'potencias', `Multiplicamos numerador y denominador por ${radConjTxt} porque (${radSimpTxt}) · (${radConjTxt}) = ${p}.`, `No multipliques solo el denominador ni omitas la simplificación del índice.`, 'notacion_radicales_log', solSymPy),
+              makeStep(3, `${cStr}${radConjTex}`, `${cStr}${radConjTxt}`, 'Simplificación final', 'mult_div', `Dividimos ${a}/${p} = ${coef} y obtenemos la forma irreducible ${cStr}${radConjTxt}.`, `No dejes ${cStr}^${n}√${radInt} sin simplificar el radical.`, 'notacion_radicales_log', solSymPy),
+            ],
+            solucion_latex: `${cStr}${radConjTex}`,
+            solucion_texto: `${cStr}${radConjTxt}`,
+            solucion_sympy: solSymPy,
+            categoria_principal: 'notacion_radicales_log',
+            trampa_habitual: 'Racionalizar sin simplificar antes el índice del radical cuando exponente e índice tienen divisor común.',
+            origen: 'generado',
+            control_dominio: { tipo: 'valido', detalle: 'Denominador positivo.' },
+          })
+        );
+      } else {
+        out.push(
+          finalizeExercise({
+            id: `4B-${pad3(idx++)}`,
+            curso: '4eso_b',
+            dificultad: 'avanzado',
+            bloque: 'Racionalización índice n',
+            expresion_latex: `\\frac{${a}}{\\sqrt[${n}]{${p}^{${k}}}}`,
+            expresion_texto: `${a} / ^${n}√(${p}^${k})`,
+            expresion_sympy: `${a} / (${p}**(Rational(${k},${n})))`,
+            pasos: [
+              makeStep(1, `\\frac{${a}\\sqrt[${n}]{${radInt}}}{${p}}`, `${a}·^${n}√${radInt} / ${p}`, `Completar exponente hasta ${n}`, 'potencias', `Multiplicamos arriba y abajo por ^${n}√(${p}^${falta}).`, `No multipliques por ^${n}√(${p}^${k}).`, 'notacion_radicales_log', `${coef}*(${radInt})**(Rational(1,${n}))`),
+              makeStep(2, `${cStr}\\sqrt[${n}]{${radInt}}`, `${cStr}^${n}√${radInt}`, 'Simplificación final', 'mult_div', `Dividimos ${a}/${p} = ${coef}.`, 'Verifica que el exponente completo sume el índice.', 'notacion_radicales_log', `${coef}*(${radInt})**(Rational(1,${n}))`),
+            ],
+            solucion_latex: `${cStr}\\sqrt[${n}]{${radInt}}`,
+            solucion_texto: `${cStr}^${n}√${radInt}`,
+            solucion_sympy: `${coef}*(${radInt})**(Rational(1,${n}))`,
+            categoria_principal: 'notacion_radicales_log',
+            trampa_habitual: 'Usar el mismo radical en lugar de completar el exponente hasta el índice.',
+            origen: 'generado',
+            control_dominio: { tipo: 'valido', detalle: 'Denominador positivo.' },
+          })
+        );
+      }
     } else if (t === 2) {
       // Racionalización con conjugado
       const a = pick(rng, [3, 5, 6, 7, 10, 11]);

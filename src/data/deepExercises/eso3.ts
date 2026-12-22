@@ -245,7 +245,7 @@ export const DEEP_3ESO: EjercicioCombinado[] = [
       p(1, '\\text{Tabla larga: } \\frac{2}{200} = 0{,}01 = 1\\%', 'Tabla 200 cm → Er = 1 %', 'Error relativo de la primera', 'mult_div', 'Un desvío de 2 cm sobre 200 cm es apenas el 1 %.', 'El error absoluto solo no basta para juzgar la calidad.', 'fracciones_mcm', 'Rational(1,100)'),
       p(2, '\\text{Tabla corta: } \\frac{2}{20} = 0{,}10 = 10\\%', 'Tabla 20 cm → Er = 10 %', 'Error relativo de la segunda', 'mult_div', 'Los mismos 2 cm sobre 20 cm suponen un 10 % (10 veces peor).', 'Es mucho más precisa la primera medición.', 'fracciones_mcm', 'Rational(1,10)'),
     ],
-    solucion_latex: '1\\% \\text{ frente a } 10\\% \\text{ (más precisa la de 200 cm)}', solucion_texto: '1 % vs 10 % (más precisa la de 200 cm)', solucion_sympy: 'Rational(1,100)', valor_q_exacto: { num: '1', den: '100' },
+    solucion_latex: '1\\% \\text{ frente a } 10\\% \\text{ (más precisa la de 200 cm)}', solucion_texto: '1 % vs 10 % (más precisa la de 200 cm)', solucion_sympy: 'Rational(1,100)',
     categoria_principal: 'fracciones_mcm',
     trampa_habitual: 'Decir que son igual de precisas porque ambas tienen 2 cm de error absoluto.',
     reflexion_final: 'En ciencia e ingeniería la precisión se compara siempre con el error relativo.',

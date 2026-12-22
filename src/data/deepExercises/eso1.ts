@@ -423,7 +423,7 @@ export const DEEP_1ESO: EjercicioCombinado[] = [
   curado({
     id: '1ESO-D24', curso: '1eso', dificultad: 'experto', modalidad: 'comparacion',
     bloque: 'Clasificar expresiones por signo',
-    contexto: 'Compara A = −2⁴, B = (−2)⁴ y C = (−1) · (−2)³. ¿Cuáles valen +16 y cuáles −16?',
+    contexto: 'Calcula A = −2⁴, B = (−2)⁴ y C = (−1) · (−2)³. Indica cuál vale +16, cuál vale −16 y qué valor distinto obtiene la restante.',
     pista: 'El paréntesis decide si el signo menos entra en la potencia.',
     expresion_latex: '-2^4,\\; (-2)^4,\\; (-1)\\cdot(-2)^3',
     expresion_texto: '-2⁴, (-2)⁴, (-1)·(-2)³',
@@ -433,7 +433,7 @@ export const DEEP_1ESO: EjercicioCombinado[] = [
       p(2, 'B = (-2)^4 = +16', 'B = +16', 'Evaluar B con paréntesis', 'potencias', 'Base negativa con exponente par: (−2)·(−2)·(−2)·(−2) = +16.', 'No arrastres el signo menos fuera.', 'signos', '16'),
       p(3, 'C = (-1)\\cdot(-8) = +8', 'C = +8', 'Evaluar C', 'mult_div', '(−2)³ = −8 y multiplicado por −1 da +8.', 'No confundas C con +16.', 'potencias_raices', '8'),
     ],
-    solucion_latex: 'A=-16,\\; B=+16,\\; C=+8', solucion_texto: 'A = -16, B = +16, C = +8', solucion_sympy: '8', valor_q_exacto: { num: '8', den: '1' },
+    solucion_latex: 'A=-16,\\; B=+16,\\; C=+8', solucion_texto: 'A = -16, B = +16, C = +8', solucion_sympy: '8',
     categoria_principal: 'signos',
     trampa_habitual: 'Igualar −2⁴ con (−2)⁴ o confundir el exponente 3 con 4 en C.',
     reflexion_final: 'Leer bien la base exacta de cada potencia es una de las destrezas clave de toda la ESO.',
