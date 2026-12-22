@@ -4,6 +4,8 @@ import {
   type CategoriaErrorId,
   type CursoESO,
   type ComparacionRondas,
+  type DetalleCeldaMapaCalor,
+  type DiagnosticoEjercicioCelda,
   type DiferenciaCategoriaRonda,
   type EstadoResolucionEjercicio,
   type EvaluacionPaso,
@@ -17,6 +19,7 @@ import {
   type RegistroAutoevaluacion,
   type ResolucionEjercicio,
   type ResultadoImportacionProgreso,
+  type ResumenCeldaMapaCalor,
   type ResumenEjercicioProgreso,
   type ResumenRondaProgreso,
   type RondaAprendizaje,
@@ -2110,3 +2113,291 @@ export function exportarProgresoCSV(progreso: ProgresoLocalV3): string {
 
   return filas.join('\n');
 }
+
+function compararTimestampsISO(a: string, b: string): number {
+  const diff = Date.parse(a) - Date.parse(b);
+  return Number.isFinite(diff) ? diff : 0;
+}
+
+/**
+ * Calcula el diagnóstico detallado de una casilla (curso, categoría) dentro de una ronda
+ * concreta (por defecto la ronda activa).
+ *
+ * Reglas aplicadas:
+ * - Solo considera resoluciones válidas (`evaluaciones.length > 0`) de esa ronda.
+ * - Para cada ejercicio, toma exclusivamente su última resolución válida en esa ronda.
+ * - Para cada paso de esa resolución, toma exclusivamente su última evaluación cronológica
+ *   (los fallos previos corregidos no clasifican el ejercicio como incorrecto).
+ * - Solo incluye pasos cuya última evaluación coincida con `curso` y `categoria`.
+ * - Si la resolución está `en_curso` y tiene pasos evaluados en la categoría, el ejercicio
+ *   se clasifica en `en_curso` (nunca en `correctos` ni `incorrectos`).
+ * - Si la resolución está completa: todos los pasos de la categoría correctos → `correctos`;
+ *   alguno incorrecto → `incorrectos` (sin duplicar el ejercicio aunque tenga varios pasos).
+ * - Los registros históricos v2/shim sin resolución se devuelven por separado en `historicos_v2`
+ *   sin fabricar resoluciones ni mezclarlos con otras rondas.
+ */
+export function obtenerDetalleCeldaMapaCalor(
+  progreso: ProgresoLocalV3,
+  curso: CursoESO,
+  categoria: CategoriaErrorId,
+  rondaId?: string
+): DetalleCeldaMapaCalor {
+  const ronda = rondaId
+    ? progreso.rondas.find((r) => r.id === rondaId)
+    : obtenerRondaActiva(progreso);
+
+  if (!ronda) {
+    return {
+      curso,
+      categoria,
+      rondaId: rondaId ?? progreso.ronda_activa_id,
+      rondaNombre: '',
+      correctos: [],
+      incorrectos: [],
+      en_curso: [],
+      historicos_v2: [],
+      legado_agregado: null,
+      total_ejercicios_v3: 0,
+      total_completados_v3: 0,
+      porcentaje_completados_v3: null,
+      solo_historico: false,
+    };
+  }
+
+  // 1. Última resolución válida (no vacía) de cada ejercicio dentro de esta ronda.
+  const ultimaResPorEjercicio = new Map<string, ResolucionEjercicio>();
+  for (const res of ronda.resoluciones) {
+    if (res.evaluaciones.length === 0) continue;
+    ultimaResPorEjercicio.set(res.ejercicioId, res);
+  }
+
+  const correctos: DiagnosticoEjercicioCelda[] = [];
+  const incorrectos: DiagnosticoEjercicioCelda[] = [];
+  const enCurso: DiagnosticoEjercicioCelda[] = [];
+
+  for (const ultimaRes of ultimaResPorEjercicio.values()) {
+    const ultimasPorPaso = obtenerUltimasEvaluacionesPorPaso(ultimaRes);
+    const pasosEnCategoria: number[] = [];
+    let pasosCorrectosCat = 0;
+    let pasosIncorrectosCat = 0;
+    let tuvoFalloCorregido = false;
+    let totalEvalCat = 0;
+    let maxTimestamp = '';
+    let maxMs = -1;
+
+    // Agrupar historial por pasoOrden para detectar fallos previos corregidos y contar eventos.
+    const historialPorPaso = new Map<number, EvaluacionPaso[]>();
+    for (const ev of ultimaRes.evaluaciones) {
+      const lista = historialPorPaso.get(ev.pasoOrden) ?? [];
+      lista.push(ev);
+      historialPorPaso.set(ev.pasoOrden, lista);
+    }
+
+    for (const [orden, ultimaEv] of ultimasPorPaso.entries()) {
+      if (ultimaEv.curso !== curso || ultimaEv.categoria !== categoria) continue;
+      pasosEnCategoria.push(orden);
+      if (ultimaEv.acierto) {
+        pasosCorrectosCat += 1;
+      } else {
+        pasosIncorrectosCat += 1;
+      }
+      const hist = historialPorPaso.get(orden) ?? [ultimaEv];
+      totalEvalCat += hist.length;
+      if (ultimaEv.acierto && hist.some((ev) => !ev.acierto)) {
+        tuvoFalloCorregido = true;
+      }
+      const ms = Date.parse(ultimaEv.timestamp);
+      if (Number.isFinite(ms) && ms >= maxMs) {
+        maxMs = ms;
+        maxTimestamp = ultimaEv.timestamp;
+      } else if (!maxTimestamp) {
+        maxTimestamp = ultimaEv.timestamp;
+      }
+    }
+
+    if (pasosEnCategoria.length === 0) continue;
+    pasosEnCategoria.sort((a, b) => a - b);
+
+    const estadoRes = calcularEstadoResolucion(ultimaRes);
+    const diagnostico: DiagnosticoEjercicioCelda = {
+      ejercicioId: ultimaRes.ejercicioId,
+      curso,
+      categoria,
+      rondaId: ronda.id,
+      origen: 'resolucion_v3',
+      estado:
+        estadoRes === 'en_curso'
+          ? 'en_curso'
+          : pasosIncorrectosCat > 0
+          ? 'incorrecto'
+          : 'correcto',
+      resolucionId: ultimaRes.id,
+      pasosEnCategoria,
+      pasosCorrectosCategoria: pasosCorrectosCat,
+      pasosIncorrectosCategoria: pasosIncorrectosCat,
+      pasosEvaluadosResolucion: ultimasPorPaso.size,
+      pasosEsperadosResolucion: Math.max(1, Math.trunc(ultimaRes.pasos_esperados)),
+      tuvoFalloCorregido,
+      totalEvaluacionesCategoria: totalEvalCat,
+      ultimoTimestamp: maxTimestamp,
+    };
+
+    if (diagnostico.estado === 'en_curso') {
+      enCurso.push(diagnostico);
+    } else if (diagnostico.estado === 'incorrecto') {
+      incorrectos.push(diagnostico);
+    } else {
+      correctos.push(diagnostico);
+    }
+  }
+
+  // 2. Registros históricos v2 / shim legado (sin resolución identificable) de ESTA ronda.
+  //    Si un ejercicio ya tiene resolución v3 en esta ronda, no se duplica aquí.
+  const histPorEjercicio = new Map<string, EvaluacionPaso[]>();
+  for (const ev of ronda.evaluaciones_historicas) {
+    if (ev.curso !== curso) continue;
+    if (ultimaResPorEjercicio.has(ev.ejercicioId)) continue;
+    const lista = histPorEjercicio.get(ev.ejercicioId) ?? [];
+    lista.push(ev);
+    histPorEjercicio.set(ev.ejercicioId, lista);
+  }
+
+  const historicosV2: DiagnosticoEjercicioCelda[] = [];
+  for (const [ejercicioId, lista] of histPorEjercicio.entries()) {
+    const ordenadas = [...lista].sort((a, b) => compararTimestampsISO(a.timestamp, b.timestamp));
+    const ultimasPorPaso = new Map<number, EvaluacionPaso>();
+    const historialPorPaso = new Map<number, EvaluacionPaso[]>();
+    for (const ev of ordenadas) {
+      ultimasPorPaso.set(ev.pasoOrden, ev);
+      const hp = historialPorPaso.get(ev.pasoOrden) ?? [];
+      hp.push(ev);
+      historialPorPaso.set(ev.pasoOrden, hp);
+    }
+
+    const pasosEnCategoria: number[] = [];
+    let pasosCorrectosCat = 0;
+    let pasosIncorrectosCat = 0;
+    let tuvoFalloCorregido = false;
+    let totalEvalCat = 0;
+    let maxTimestamp = '';
+    let maxMs = -1;
+
+    for (const [orden, ultimaEv] of ultimasPorPaso.entries()) {
+      if (ultimaEv.categoria !== categoria) continue;
+      pasosEnCategoria.push(orden);
+      if (ultimaEv.acierto) pasosCorrectosCat += 1;
+      else pasosIncorrectosCat += 1;
+      const hp = historialPorPaso.get(orden) ?? [ultimaEv];
+      totalEvalCat += hp.length;
+      if (ultimaEv.acierto && hp.some((ev) => !ev.acierto)) {
+        tuvoFalloCorregido = true;
+      }
+      const ms = Date.parse(ultimaEv.timestamp);
+      if (Number.isFinite(ms) && ms >= maxMs) {
+        maxMs = ms;
+        maxTimestamp = ultimaEv.timestamp;
+      } else if (!maxTimestamp) {
+        maxTimestamp = ultimaEv.timestamp;
+      }
+    }
+
+    if (pasosEnCategoria.length === 0) continue;
+    pasosEnCategoria.sort((a, b) => a - b);
+
+    historicosV2.push({
+      ejercicioId,
+      curso,
+      categoria,
+      rondaId: ronda.id,
+      origen: 'historico_v2',
+      estado: pasosIncorrectosCat > 0 ? 'incorrecto' : 'correcto',
+      resolucionId: null,
+      pasosEnCategoria,
+      pasosCorrectosCategoria: pasosCorrectosCat,
+      pasosIncorrectosCategoria: pasosIncorrectosCat,
+      tuvoFalloCorregido,
+      totalEvaluacionesCategoria: totalEvalCat,
+      ultimoTimestamp: maxTimestamp,
+    });
+  }
+
+  // Orden estable y legible por ID de ejercicio.
+  const ordenarPorId = (a: DiagnosticoEjercicioCelda, b: DiagnosticoEjercicioCelda) =>
+    a.ejercicioId.localeCompare(b.ejercicioId, 'es', { numeric: true });
+  correctos.sort(ordenarPorId);
+  incorrectos.sort(ordenarPorId);
+  enCurso.sort(ordenarPorId);
+  historicosV2.sort(ordenarPorId);
+
+  // 3. Conteos agregados de legado v2 para esta casilla (solo en la ronda que lo posee).
+  let legadoAgregado: DetalleCeldaMapaCalor['legado_agregado'] = null;
+  if (ronda.legado_v2_agregado) {
+    const celdaLeg = ronda.legado_v2_agregado.matriz[categoria][curso];
+    if (celdaLeg.aciertos + celdaLeg.fallos > 0) {
+      const eventosDetalladosEnCelda = ronda.evaluaciones_historicas.filter(
+        (ev) => esEvaluacionMigradaV2(ev) && ev.curso === curso && ev.categoria === categoria
+      ).length;
+      legadoAgregado = {
+        aciertos: celdaLeg.aciertos,
+        fallos: celdaLeg.fallos,
+        tiene_sin_detalle: celdaLeg.aciertos + celdaLeg.fallos > eventosDetalladosEnCelda,
+      };
+    }
+  }
+
+  const totalCompletadosV3 = correctos.length + incorrectos.length;
+  const totalEjerciciosV3 = totalCompletadosV3 + enCurso.length;
+  const pctCompletadosV3 =
+    totalCompletadosV3 > 0 ? Math.round((correctos.length / totalCompletadosV3) * 100) : null;
+  const soloHistorico =
+    totalEjerciciosV3 === 0 && (historicosV2.length > 0 || legadoAgregado !== null);
+
+  return {
+    curso,
+    categoria,
+    rondaId: ronda.id,
+    rondaNombre: ronda.nombre,
+    correctos,
+    incorrectos,
+    en_curso: enCurso,
+    historicos_v2: historicosV2,
+    legado_agregado: legadoAgregado,
+    total_ejercicios_v3: totalEjerciciosV3,
+    total_completados_v3: totalCompletadosV3,
+    porcentaje_completados_v3: pctCompletadosV3,
+    solo_historico: soloHistorico,
+  };
+}
+
+/**
+ * Construye la matriz completa de diagnóstico para una ronda (por defecto la activa)
+ * reutilizando `obtenerDetalleCeldaMapaCalor` en cada casilla para garantizar coherencia
+ * total entre los números de la matriz y el detalle desplegado.
+ */
+export function calcularMatrizDiagnosticoRonda(
+  progreso: ProgresoLocalV3,
+  rondaId?: string
+): Record<CategoriaErrorId, Record<CursoESO, ResumenCeldaMapaCalor>> {
+  const matriz = {} as Record<CategoriaErrorId, Record<CursoESO, ResumenCeldaMapaCalor>>;
+  for (const cat of CATEGORIAS_ERROR) {
+    matriz[cat.id] = {} as Record<CursoESO, ResumenCeldaMapaCalor>;
+    for (const curso of CURSOS_IDS) {
+      const detalle = obtenerDetalleCeldaMapaCalor(progreso, curso, cat.id, rondaId);
+      matriz[cat.id][curso] = {
+        curso,
+        categoria: cat.id,
+        correctos: detalle.correctos.length,
+        incorrectos: detalle.incorrectos.length,
+        en_curso: detalle.en_curso.length,
+        historicos_v2: detalle.historicos_v2.length,
+        legado_aciertos: detalle.legado_agregado?.aciertos ?? 0,
+        legado_fallos: detalle.legado_agregado?.fallos ?? 0,
+        porcentaje_completados_v3: detalle.porcentaje_completados_v3,
+        solo_historico: detalle.solo_historico,
+        detalle,
+      };
+    }
+  }
+  return matriz;
+}
+

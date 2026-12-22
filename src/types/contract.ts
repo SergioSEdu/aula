@@ -420,6 +420,68 @@ export interface ResumenEjercicioProgreso {
   pasos_incorrectos: number;
 }
 
+export type EstadoEjercicioEnCategoria = 'correcto' | 'incorrecto' | 'en_curso';
+
+export interface DiagnosticoEjercicioCelda {
+  ejercicioId: string;
+  curso: CursoESO;
+  categoria: CategoriaErrorId;
+  rondaId: string;
+  origen: 'resolucion_v3' | 'historico_v2';
+  estado: EstadoEjercicioEnCategoria;
+  /** null para registros históricos migrados de v2 o shim legado sin resolución identificable. */
+  resolucionId: string | null;
+  /** Órdenes de paso cuya última evaluación pertenece a esta categoría. */
+  pasosEnCategoria: number[];
+  pasosCorrectosCategoria: number;
+  pasosIncorrectosCategoria: number;
+  pasosEvaluadosResolucion?: number;
+  pasosEsperadosResolucion?: number;
+  /** true cuando algún paso de la categoría tuvo un fallo previo y ahora su última evaluación es acierto. */
+  tuvoFalloCorregido: boolean;
+  /** Total de evaluaciones (incluidas correcciones) sobre los pasos actualmente asignados a esta categoría. */
+  totalEvaluacionesCategoria: number;
+  ultimoTimestamp: string;
+}
+
+export interface DetalleCeldaMapaCalor {
+  curso: CursoESO;
+  categoria: CategoriaErrorId;
+  rondaId: string;
+  rondaNombre: string;
+  correctos: DiagnosticoEjercicioCelda[];
+  incorrectos: DiagnosticoEjercicioCelda[];
+  en_curso: DiagnosticoEjercicioCelda[];
+  /** Registros históricos v2/shim sin resolución identificable, separados de los ejercicios v3. */
+  historicos_v2: DiagnosticoEjercicioCelda[];
+  /** Conteos agregados heredados de v2 sin detalle individual por ejercicio. */
+  legado_agregado: {
+    aciertos: number;
+    fallos: number;
+    tiene_sin_detalle: boolean;
+  } | null;
+  total_ejercicios_v3: number;
+  total_completados_v3: number;
+  porcentaje_completados_v3: number | null;
+  /** true cuando la casilla no tiene resoluciones v3 y solo aporta datos históricos v2. */
+  solo_historico: boolean;
+}
+
+export interface ResumenCeldaMapaCalor {
+  curso: CursoESO;
+  categoria: CategoriaErrorId;
+  correctos: number;
+  incorrectos: number;
+  en_curso: number;
+  historicos_v2: number;
+  legado_aciertos: number;
+  legado_fallos: number;
+  /** Porcentaje v3 sobre ejercicios completados en esta casilla (correctos / (correctos + incorrectos)). */
+  porcentaje_completados_v3: number | null;
+  solo_historico: boolean;
+  detalle: DetalleCeldaMapaCalor;
+}
+
 export interface MetricasCategoriaRonda {
   categoria: CategoriaErrorId;
   aciertos: number;

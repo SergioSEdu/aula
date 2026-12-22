@@ -9,7 +9,7 @@ import {
   Shield,
 } from 'lucide-react';
 import auditScriptRaw from '../scripts/audit_banco.py?raw';
-import { HeatmapPanel } from './components/HeatmapPanel';
+import { HeatmapPanel, type SeleccionCeldaMapaCalor } from './components/HeatmapPanel';
 import { MathDisplay } from './components/MathDisplay';
 import { StepPlayer } from './components/StepPlayer';
 import { TeacherPanel } from './components/TeacherPanel';
@@ -81,6 +81,8 @@ export default function App() {
     rondaId: string;
     ejercicioId: string;
   } | null>(null);
+  const [celdaMapaSeleccionada, setCeldaMapaSeleccionada] =
+    useState<SeleccionCeldaMapaCalor | null>(null);
   const sesion = useMemo(() => proyectarASesionV2(progresoV3), [progresoV3]);
   const rondaActiva = useMemo(() => obtenerRondaActiva(progresoV3), [progresoV3]);
 
@@ -143,6 +145,26 @@ export default function App() {
   const irALab = (nuevoCurso: CursoESO, origen: 'curso' | 'tema') => {
     cambiarCurso(nuevoCurso);
     setOrigenLab(origen);
+    setVista('operaciones');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  /**
+   * Abre la ficha de un ejercicio concreto desde el mapa de calor manteniendo
+   * intacta la ronda activa y sin crear resoluciones ni registrar evaluaciones.
+   */
+  const abrirEjercicioDesdeMapa = (ejercicioId: string, cursoEjercicio: CursoESO) => {
+    const listaCurso = obtenerBancoPorCurso(cursoEjercicio);
+    const indice = listaCurso.findIndex((e) => e.id === ejercicioId);
+    if (indice === -1) return;
+    setCurso(cursoEjercicio);
+    setBusqueda('');
+    setFiltroDif('todos');
+    setFiltroMod('todos');
+    setFiltroProgreso('todos');
+    setEjercicioIdx(indice);
+    setBorradorNuevoIntento(null);
+    setOrigenLab('tema');
     setVista('operaciones');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -261,6 +283,7 @@ export default function App() {
     progresoRef.current = reinicio.progreso;
     setProgresoV3(reinicio.progreso);
     setBorradorNuevoIntento(null);
+    setCeldaMapaSeleccionada(null);
     setRawPreservado(undefined);
     setStorageError(reinicio.resultado.ok ? null : reinicio.resultado.error ?? null);
   };
@@ -1044,6 +1067,18 @@ export default function App() {
                     Ronda activa:{' '}
                     <strong className="text-slate-900">{rondaActiva.nombre}</strong>
                   </span>
+                  {celdaMapaSeleccionada && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVista('progreso');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="font-semibold text-slate-900 underline underline-offset-4 hover:text-slate-600 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Volver al mapa
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setVista('progreso')}
@@ -1391,6 +1426,9 @@ export default function App() {
             storageError={storageError}
             onCrearRonda={handleCrearRonda}
             onSeleccionarRonda={handleSeleccionarRonda}
+            celdaSeleccionada={celdaMapaSeleccionada}
+            onCambiarCeldaSeleccionada={setCeldaMapaSeleccionada}
+            onAbrirEjercicio={abrirEjercicioDesdeMapa}
           />
         )}
 

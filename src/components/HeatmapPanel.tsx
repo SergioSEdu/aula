@@ -1,17 +1,33 @@
-import { useState } from 'react';
-import { AlertTriangle, Download, RotateCcw } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, Check, Clock, Download, RotateCcw, X } from 'lucide-react';
+import { obtenerBancoPorCurso } from '../data/bankGenerator';
 import {
   CATEGORIAS_ERROR,
   CURSOS_META,
+  type CategoriaErrorId,
   type CursoESO,
+  type DetalleCeldaMapaCalor,
+  type DiagnosticoEjercicioCelda,
+  type EjercicioCombinado,
   type ProgresoLocalV3,
+  type ResumenCeldaMapaCalor,
   type SesionMapaCalor,
 } from '../types/contract';
 import {
   calcularRecomendacion,
   descargarJSON,
 } from '../utils/heatmapStorage';
+import {
+  calcularMatrizDiagnosticoRonda,
+  calcularMatrizYTotales,
+  obtenerRondaActiva,
+} from '../utils/progressStorage';
 import { RoundsPanel } from './RoundsPanel';
+
+export interface SeleccionCeldaMapaCalor {
+  curso: CursoESO;
+  categoria: CategoriaErrorId;
+}
 
 interface HeatmapPanelProps {
   sesion: SesionMapaCalor;
@@ -21,16 +37,141 @@ interface HeatmapPanelProps {
   storageError?: string | null;
   onCrearRonda?: (nombre: string) => void;
   onSeleccionarRonda?: (rondaId: string) => void;
+  celdaSeleccionada?: SeleccionCeldaMapaCalor | null;
+  onCambiarCeldaSeleccionada?: (seleccion: SeleccionCeldaMapaCalor | null) => void;
+  onAbrirEjercicio?: (ejercicioId: string, curso: CursoESO) => void;
 }
 
 function intensidadCelda(aciertos: number, fallos: number): string {
   const total = aciertos + fallos;
-  if (total === 0) return 'bg-slate-50 text-slate-400 border-slate-200';
-  if (fallos === 0) return 'bg-emerald-50 text-emerald-900 border-emerald-200';
+  if (total === 0) return 'bg-slate-50 text-slate-400 border-slate-200 hover:border-slate-300';
+  if (fallos === 0) return 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:border-emerald-400';
   const tasaFallo = fallos / total;
-  if (tasaFallo >= 0.6) return 'bg-red-100 text-red-950 border-red-300';
-  if (tasaFallo >= 0.3) return 'bg-amber-100 text-amber-950 border-amber-300';
-  return 'bg-amber-50 text-amber-900 border-amber-200';
+  if (tasaFallo >= 0.6) return 'bg-red-100 text-red-950 border-red-300 hover:border-red-400';
+  if (tasaFallo >= 0.3) return 'bg-amber-100 text-amber-950 border-amber-300 hover:border-amber-400';
+  return 'bg-amber-50 text-amber-900 border-amber-200 hover:border-amber-400';
+}
+
+function formatearPasos(pasos: number[]): string {
+  if (pasos.length === 0) return '';
+  if (pasos.length === 1) return `Paso ${pasos[0]}`;
+  return `Pasos ${pasos.join(', ')}`;
+}
+
+interface TarjetaEjercicioDiagnosticoProps {
+  item: DiagnosticoEjercicioCelda;
+  ejercicio?: EjercicioCombinado;
+  variante: 'correcto' | 'incorrecto' | 'en_curso' | 'historico';
+  onAbrirEjercicio?: (ejercicioId: string, curso: CursoESO) => void;
+}
+
+function TarjetaEjercicioDiagnostico({
+  item,
+  ejercicio,
+  variante,
+  onAbrirEjercicio,
+}: TarjetaEjercicioDiagnosticoProps) {
+  const estiloBorde =
+    variante === 'correcto'
+      ? 'border-emerald-200 bg-white hover:border-emerald-500'
+      : variante === 'incorrecto'
+      ? 'border-red-200 bg-white hover:border-red-500'
+      : variante === 'en_curso'
+      ? 'border-blue-200 bg-white hover:border-blue-500'
+      : 'border-slate-200 bg-slate-50/70 hover:border-slate-400';
+
+  const puedeAbrir = Boolean(ejercicio && onAbrirEjercicio);
+  const metaPasos = formatearPasos(item.pasosEnCategoria);
+
+  const contenido = (
+    <div className="space-y-1.5 text-left w-full">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+          {item.ejercicioId}
+        </span>
+        {puedeAbrir ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 shrink-0">
+            Abrir
+            <ArrowRight className="w-3 h-3" />
+          </span>
+        ) : (
+          <span className="text-[11px] text-slate-400 shrink-0">
+            {ejercicio ? 'Solo lectura' : 'No disponible'}
+          </span>
+        )}
+      </div>
+
+      {ejercicio ? (
+        <>
+          <div className="text-xs font-medium text-slate-800 truncate">{ejercicio.bloque}</div>
+          <div className="math-fallback text-xs text-slate-600 truncate">
+            {ejercicio.expresion_texto}
+          </div>
+        </>
+      ) : (
+        <div className="text-xs text-slate-500">
+          Este ejercicio ya no se encuentra en el banco actual. Su registro histórico se conserva.
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 tabular-nums pt-0.5">
+        {metaPasos && <span>{metaPasos}</span>}
+        {variante === 'en_curso' &&
+          item.pasosEvaluadosResolucion !== undefined &&
+          item.pasosEsperadosResolucion !== undefined && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-blue-800 font-medium">
+                {item.pasosEvaluadosResolucion}/{item.pasosEsperadosResolucion} pasos evaluados
+              </span>
+            </>
+          )}
+        {variante !== 'en_curso' && item.pasosEnCategoria.length > 1 && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>
+              {item.pasosCorrectosCategoria}✓ / {item.pasosIncorrectosCategoria}✗
+            </span>
+          </>
+        )}
+        {item.tuvoFalloCorregido && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="font-semibold text-emerald-800">Fallo previo corregido</span>
+          </>
+        )}
+        {variante === 'historico' && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span
+              className={
+                item.estado === 'correcto'
+                  ? 'font-medium text-emerald-800'
+                  : 'font-medium text-red-800'
+              }
+            >
+              Último paso v2: {item.estado === 'correcto' ? 'acierto' : 'fallo'}
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  if (puedeAbrir && onAbrirEjercicio) {
+    return (
+      <button
+        type="button"
+        onClick={() => onAbrirEjercicio(item.ejercicioId, item.curso)}
+        className={`w-full p-3 rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${estiloBorde}`}
+        aria-label={`Abrir ejercicio ${item.ejercicioId}${ejercicio ? ` (${ejercicio.bloque})` : ''}`}
+      >
+        {contenido}
+      </button>
+    );
+  }
+
+  return <div className={`w-full p-3 rounded-lg border ${estiloBorde}`}>{contenido}</div>;
 }
 
 export function HeatmapPanel({
@@ -41,13 +182,94 @@ export function HeatmapPanel({
   storageError,
   onCrearRonda,
   onSeleccionarRonda,
+  celdaSeleccionada,
+  onCambiarCeldaSeleccionada,
+  onAbrirEjercicio,
 }: HeatmapPanelProps) {
   const [confirmandoReset, setConfirmandoReset] = useState(false);
-  const recomendacion = calcularRecomendacion(sesion);
+  const [seleccionInterna, setSeleccionInterna] = useState<SeleccionCeldaMapaCalor | null>(null);
+
+  const esControlada = onCambiarCeldaSeleccionada !== undefined;
+  const seleccionActual = esControlada ? (celdaSeleccionada ?? null) : seleccionInterna;
+
+  const establecerSeleccion = (siguiente: SeleccionCeldaMapaCalor | null) => {
+    if (onCambiarCeldaSeleccionada) {
+      onCambiarCeldaSeleccionada(siguiente);
+    } else {
+      setSeleccionInterna(siguiente);
+    }
+  };
+
+  const toggleCelda = (curso: CursoESO, categoria: CategoriaErrorId) => {
+    if (
+      seleccionActual &&
+      seleccionActual.curso === curso &&
+      seleccionActual.categoria === categoria
+    ) {
+      establecerSeleccion(null);
+    } else {
+      establecerSeleccion({ curso, categoria });
+    }
+  };
+
+  const rondaActiva = useMemo(
+    () => (progresoV3 ? obtenerRondaActiva(progresoV3) : null),
+    [progresoV3]
+  );
+
+  // Matriz de diagnóstico de la ronda activa (coherencia total entre celdas y detalle).
+  const matrizDiagnostico = useMemo(
+    () =>
+      progresoV3 && rondaActiva
+        ? calcularMatrizDiagnosticoRonda(progresoV3, rondaActiva.id)
+        : null,
+    [progresoV3, rondaActiva]
+  );
+
+  // Sesión proyectada únicamente para la ronda activa (para las 3 tarjetas resumen y recomendación).
+  const sesionActiva = useMemo<SesionMapaCalor>(() => {
+    if (!progresoV3 || !rondaActiva) return sesion;
+    const { matriz, total_respuestas, total_aciertos } = calcularMatrizYTotales(progresoV3, {
+      rondaId: rondaActiva.id,
+    });
+    return {
+      version: '2.0.0',
+      actualizado_en: progresoV3.actualizado_en,
+      total_respuestas,
+      total_aciertos,
+      matriz,
+      ultimos_registros: sesion.ultimos_registros,
+    };
+  }, [progresoV3, rondaActiva, sesion]);
+
+  const recomendacion = useMemo(() => calcularRecomendacion(sesionActiva), [sesionActiva]);
   const porcentajeGlobal =
-    sesion.total_respuestas > 0
-      ? Math.round((sesion.total_aciertos / sesion.total_respuestas) * 100)
+    sesionActiva.total_respuestas > 0
+      ? Math.round((sesionActiva.total_aciertos / sesionActiva.total_respuestas) * 100)
       : null;
+
+  // Índice rápido de solo lectura del banco de ejercicios para identificar cada ficha en el detalle.
+  const indiceEjercicios = useMemo(() => {
+    const mapa = new Map<string, EjercicioCombinado>();
+    if (!seleccionActual) return mapa;
+    const lista = obtenerBancoPorCurso(seleccionActual.curso);
+    for (const ej of lista) {
+      mapa.set(ej.id, ej);
+    }
+    return mapa;
+  }, [seleccionActual]);
+
+  const detalleSeleccionado: DetalleCeldaMapaCalor | null =
+    seleccionActual && matrizDiagnostico
+      ? matrizDiagnostico[seleccionActual.categoria][seleccionActual.curso].detalle
+      : null;
+
+  const cursoSeleccionadoMeta = seleccionActual
+    ? CURSOS_META.find((c) => c.id === seleccionActual.curso) ?? null
+    : null;
+  const categoriaSeleccionadaMeta = seleccionActual
+    ? CATEGORIAS_ERROR.find((c) => c.id === seleccionActual.categoria) ?? null
+    : null;
 
   const exportarResumenAnonimo = () => {
     descargarJSON('mi-progreso-anonimo.json', {
@@ -60,18 +282,123 @@ export function HeatmapPanel({
     });
   };
 
+  const renderContenidoCelda = (
+    catId: CategoriaErrorId,
+    cursoId: CursoESO,
+    resumen: ResumenCeldaMapaCalor | null
+  ) => {
+    if (resumen) {
+      const completados = resumen.correctos + resumen.incorrectos;
+      if (completados > 0) {
+        return {
+          clase: intensidadCelda(resumen.correctos, resumen.incorrectos),
+          etiquetaEstado: `${resumen.porcentaje_completados_v3} %, ${resumen.correctos} correctos, ${resumen.incorrectos} incorrectos${
+            resumen.en_curso > 0 ? `, ${resumen.en_curso} en curso` : ''
+          }`,
+          nodo: (
+            <>
+              <div className="font-semibold">{resumen.porcentaje_completados_v3} %</div>
+              <div className="opacity-85 mt-0.5">
+                {resumen.correctos}✓ / {resumen.incorrectos}✗
+              </div>
+              {resumen.en_curso > 0 && (
+                <div className="text-[10px] opacity-75 mt-0.5">{resumen.en_curso} en curso</div>
+              )}
+            </>
+          ),
+        };
+      }
+      if (resumen.en_curso > 0) {
+        return {
+          clase: 'bg-blue-50 text-blue-900 border-blue-200 hover:border-blue-400',
+          etiquetaEstado: `${resumen.en_curso} ${
+            resumen.en_curso === 1 ? 'ejercicio en curso' : 'ejercicios en curso'
+          }`,
+          nodo: (
+            <>
+              <div className="font-semibold">En curso</div>
+              <div className="opacity-85 mt-0.5">
+                {resumen.en_curso} {resumen.en_curso === 1 ? 'ej.' : 'ejs.'}
+              </div>
+            </>
+          ),
+        };
+      }
+      if (resumen.solo_historico) {
+        const legTotal = resumen.legado_aciertos + resumen.legado_fallos;
+        const ac =
+          legTotal > 0
+            ? resumen.legado_aciertos
+            : resumen.detalle.historicos_v2.filter((h) => h.estado === 'correcto').length;
+        const fa =
+          legTotal > 0
+            ? resumen.legado_fallos
+            : resumen.detalle.historicos_v2.filter((h) => h.estado === 'incorrecto').length;
+        const tot = ac + fa;
+        const pct = tot > 0 ? Math.round((ac / tot) * 100) : null;
+        return {
+          clase: intensidadCelda(ac, fa),
+          etiquetaEstado: `Solo histórico v2: ${pct ?? 0} %, ${ac} aciertos, ${fa} fallos`,
+          nodo: (
+            <>
+              <div className="font-semibold">{pct === null ? '—' : `${pct} %`}</div>
+              <div className="opacity-80 mt-0.5">
+                {ac}✓ / {fa}✗
+              </div>
+              <div className="text-[10px] opacity-70 mt-0.5">hist. v2</div>
+            </>
+          ),
+        };
+      }
+      return {
+        clase: intensidadCelda(0, 0),
+        etiquetaEstado: 'Sin ejercicios registrados en esta ronda',
+        nodo: <span>—</span>,
+      };
+    }
+
+    // Modo compatible sin progresoV3.
+    const cell = sesion.matriz[catId][cursoId];
+    const total = cell.aciertos + cell.fallos;
+    const pct = total > 0 ? Math.round((cell.aciertos / total) * 100) : null;
+    return {
+      clase: intensidadCelda(cell.aciertos, cell.fallos),
+      etiquetaEstado:
+        total === 0
+          ? 'Sin actividad'
+          : `${pct} %, ${cell.aciertos} aciertos, ${cell.fallos} fallos`,
+      nodo:
+        total === 0 ? (
+          <span>—</span>
+        ) : (
+          <>
+            <div className="font-semibold">{pct} %</div>
+            <div className="opacity-80 mt-0.5">
+              {cell.aciertos}✓ / {cell.fallos}✗
+            </div>
+          </>
+        ),
+    };
+  };
+
   return (
     <section className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <p className="text-xs font-medium text-slate-500 mb-1">
             Tu progreso se guarda en este dispositivo
+            {rondaActiva && (
+              <>
+                {' '}
+                · Ronda activa: <strong className="text-slate-800">{rondaActiva.nombre}</strong>
+              </>
+            )}
           </p>
           <h2 className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight">
             Mi progreso y mapa de calor
           </h2>
           <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-            Consulta en qué tipos de fallo necesitas reforzar según tus autoevaluaciones paso a paso.
+            Pulsa cualquier casilla para consultar los ejercicios de ese curso y categoría en la ronda activa.
           </p>
         </div>
 
@@ -131,7 +458,7 @@ export function HeatmapPanel({
         </div>
       )}
 
-      {/* PRIMER BLOQUE: Mapa de calor protagonista */}
+      {/* PRIMER BLOQUE: Mapa de calor interactivo protagonista */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -153,28 +480,30 @@ export function HeatmapPanel({
                     <div className="text-xs text-slate-500 mt-0.5">{cat.descripcion}</div>
                   </td>
                   {CURSOS_META.map((curso) => {
-                    const cell = sesion.matriz[cat.id][curso.id];
-                    const total = cell.aciertos + cell.fallos;
-                    const pct = total > 0 ? Math.round((cell.aciertos / total) * 100) : null;
+                    const resumen = matrizDiagnostico ? matrizDiagnostico[cat.id][curso.id] : null;
+                    const celda = renderContenidoCelda(cat.id, curso.id, resumen);
+                    const seleccionada =
+                      seleccionActual !== null &&
+                      seleccionActual.curso === curso.id &&
+                      seleccionActual.categoria === cat.id;
                     return (
                       <td key={curso.id} className="py-2.5 px-2.5 text-center">
-                        <div
-                          className={`px-2 py-2 rounded-md border text-xs tabular-nums ${intensidadCelda(
-                            cell.aciertos,
-                            cell.fallos
-                          )}`}
+                        <button
+                          type="button"
+                          onClick={() => toggleCelda(curso.id, cat.id)}
+                          aria-pressed={seleccionada}
+                          aria-controls={seleccionada ? 'detalle-casilla-mapa' : undefined}
+                          aria-label={`${cat.label}, ${curso.nombre}: ${celda.etiquetaEstado}`}
+                          className={`w-full px-2 py-2 rounded-md border text-xs tabular-nums transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
+                            celda.clase
+                          } ${
+                            seleccionada
+                              ? 'ring-2 ring-slate-900 ring-offset-1 shadow-sm'
+                              : ''
+                          }`}
                         >
-                          {total === 0 ? (
-                            <span>—</span>
-                          ) : (
-                            <>
-                              <div className="font-semibold">{pct} %</div>
-                              <div className="opacity-80 mt-0.5">
-                                {cell.aciertos}✓ / {cell.fallos}✗
-                              </div>
-                            </>
-                          )}
-                        </div>
+                          {celda.nodo}
+                        </button>
                       </td>
                     );
                   })}
@@ -185,12 +514,230 @@ export function HeatmapPanel({
         </div>
       </div>
 
+      {/* DETALLE INMEDIATO DE LA CASILLA SELECCIONADA */}
+      {seleccionActual && cursoSeleccionadoMeta && categoriaSeleccionadaMeta && (
+        <section
+          id="detalle-casilla-mapa"
+          role="region"
+          aria-labelledby="titulo-detalle-casilla"
+          className="bg-white border border-slate-300 rounded-xl overflow-hidden"
+        >
+          <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-slate-500">
+                Detalle de casilla seleccionada
+                {rondaActiva && (
+                  <>
+                    {' '}
+                    · Ronda: <span className="text-slate-800 font-semibold">{rondaActiva.nombre}</span>
+                  </>
+                )}
+              </div>
+              <h3
+                id="titulo-detalle-casilla"
+                className="text-base md:text-lg font-semibold text-slate-900"
+              >
+                {cursoSeleccionadoMeta.nombre} · {categoriaSeleccionadaMeta.label}
+              </h3>
+              {detalleSeleccionado && (
+                <p className="text-xs text-slate-600 tabular-nums">
+                  {detalleSeleccionado.correctos.length}{' '}
+                  {detalleSeleccionado.correctos.length === 1 ? 'correcto' : 'correctos'} ·{' '}
+                  {detalleSeleccionado.incorrectos.length}{' '}
+                  {detalleSeleccionado.incorrectos.length === 1 ? 'incorrecto' : 'incorrectos'}
+                  {detalleSeleccionado.en_curso.length > 0 &&
+                    ` · ${detalleSeleccionado.en_curso.length} en curso`}
+                  {detalleSeleccionado.historicos_v2.length > 0 &&
+                    ` · ${detalleSeleccionado.historicos_v2.length} ${
+                      detalleSeleccionado.historicos_v2.length === 1
+                        ? 'registro histórico v2'
+                        : 'registros históricos v2'
+                    }`}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => establecerSeleccion(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+              aria-label="Cerrar detalle de la casilla seleccionada"
+            >
+              <X className="w-3.5 h-3.5" />
+              Cerrar
+            </button>
+          </div>
+
+          <div className="p-5 space-y-5">
+            {!detalleSeleccionado ? (
+              <p className="text-sm text-slate-500">
+                No hay información detallada por ejercicio disponible en este modo.
+              </p>
+            ) : detalleSeleccionado.total_ejercicios_v3 === 0 &&
+              detalleSeleccionado.historicos_v2.length === 0 &&
+              !detalleSeleccionado.legado_agregado ? (
+              <div className="py-6 text-center space-y-2">
+                <p className="text-sm font-medium text-slate-700">
+                  No hay ejercicios registrados en esta casilla para la ronda activa.
+                </p>
+                <p className="text-xs text-slate-500">
+                  Cuando autoevalúes un paso de «{categoriaSeleccionadaMeta.label}» en{' '}
+                  {cursoSeleccionadoMeta.nombre}, aparecerá aquí según su último resultado.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onIrACurso(seleccionActual.curso)}
+                  className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 underline underline-offset-4 hover:text-slate-600 cursor-pointer"
+                >
+                  Ir a practicar {cursoSeleccionadoMeta.nombre}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <>
+                {detalleSeleccionado.total_ejercicios_v3 > 0 && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Columna izquierda: Correctos */}
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2 border-b border-emerald-200/80 pb-2">
+                        <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-950">
+                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                          Correctos
+                        </h4>
+                        <span className="text-xs font-semibold text-emerald-900 tabular-nums">
+                          {detalleSeleccionado.correctos.length}
+                        </span>
+                      </div>
+                      {detalleSeleccionado.correctos.length === 0 ? (
+                        <p className="text-xs text-emerald-900/70">
+                          Sin ejercicios completados con todos sus pasos correctos en esta categoría.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {detalleSeleccionado.correctos.map((item) => (
+                            <TarjetaEjercicioDiagnostico
+                              key={item.ejercicioId}
+                              item={item}
+                              ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                              variante="correcto"
+                              onAbrirEjercicio={onAbrirEjercicio}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Columna derecha: Incorrectos */}
+                    <div className="rounded-lg border border-red-200 bg-red-50/40 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2 border-b border-red-200/80 pb-2">
+                        <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-950">
+                          <X className="w-3.5 h-3.5 text-red-700" />
+                          Incorrectos
+                        </h4>
+                        <span className="text-xs font-semibold text-red-900 tabular-nums">
+                          {detalleSeleccionado.incorrectos.length}
+                        </span>
+                      </div>
+                      {detalleSeleccionado.incorrectos.length === 0 ? (
+                        <p className="text-xs text-red-900/70">
+                          Sin ejercicios completados con fallos pendientes en esta categoría.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {detalleSeleccionado.incorrectos.map((item) => (
+                            <TarjetaEjercicioDiagnostico
+                              key={item.ejercicioId}
+                              item={item}
+                              ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                              variante="incorrecto"
+                              onAbrirEjercicio={onAbrirEjercicio}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sección adicional: En curso (resoluciones incompletas con pasos en esta categoría) */}
+                {detalleSeleccionado.en_curso.length > 0 && (
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2 border-b border-blue-200/80 pb-2">
+                      <h4 className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-950">
+                        <Clock className="w-3.5 h-3.5 text-blue-700" />
+                        En curso
+                      </h4>
+                      <span className="text-xs font-semibold text-blue-900 tabular-nums">
+                        {detalleSeleccionado.en_curso.length}
+                      </span>
+                    </div>
+                    <p className="text-xs text-blue-900/80">
+                      Estos ejercicios tienen pasos evaluados en esta categoría, pero su resolución aún no está completa.
+                    </p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {detalleSeleccionado.en_curso.map((item) => (
+                        <TarjetaEjercicioDiagnostico
+                          key={item.ejercicioId}
+                          item={item}
+                          ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                          variante="en_curso"
+                          onAbrirEjercicio={onAbrirEjercicio}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sección separada para registros históricos v2 sin resolución */}
+                {detalleSeleccionado.historicos_v2.length > 0 && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                      <h4 className="text-xs font-semibold text-slate-800">
+                        Registros históricos heredados (v2)
+                      </h4>
+                      <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                        {detalleSeleccionado.historicos_v2.length}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      Proceden de la versión anterior y no contienen información completa de resolución ni número de pasos esperado. Se muestran por separado y no se mezclan con los conteos de la ronda.
+                    </p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {detalleSeleccionado.historicos_v2.map((item) => (
+                        <TarjetaEjercicioDiagnostico
+                          key={item.ejercicioId}
+                          item={item}
+                          ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                          variante="historico"
+                          onAbrirEjercicio={onAbrirEjercicio}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {detalleSeleccionado.legado_agregado &&
+                  detalleSeleccionado.legado_agregado.tiene_sin_detalle && (
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 tabular-nums">
+                      Esta casilla conserva además contadores agregados de la versión anterior (
+                      {detalleSeleccionado.legado_agregado.aciertos} aciertos ·{' '}
+                      {detalleSeleccionado.legado_agregado.fallos} fallos) sin detalle individual por ejercicio.
+                    </div>
+                  )}
+              </>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Resumen compacto bajo el mapa */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Pasos autoevaluados</div>
+          <div className="text-xs text-slate-500">
+            {rondaActiva ? 'Pasos autoevaluados (ronda activa)' : 'Pasos autoevaluados'}
+          </div>
           <div className="text-2xl font-semibold text-slate-900 mt-1 tabular-nums">
-            {sesion.total_respuestas}
+            {sesionActiva.total_respuestas}
           </div>
           <div className="text-xs text-slate-500 mt-0.5">Solo en este dispositivo</div>
         </div>
@@ -200,7 +747,8 @@ export function HeatmapPanel({
             {porcentajeGlobal === null ? '—' : `${porcentajeGlobal} %`}
           </div>
           <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
-            {sesion.total_aciertos} aciertos · {sesion.total_respuestas - sesion.total_aciertos} fallos
+            {sesionActiva.total_aciertos} aciertos ·{' '}
+            {sesionActiva.total_respuestas - sesionActiva.total_aciertos} fallos
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col justify-between">
@@ -232,3 +780,4 @@ export function HeatmapPanel({
     </section>
   );
 }
+
