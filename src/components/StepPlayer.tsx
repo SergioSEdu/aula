@@ -590,16 +590,45 @@ export function StepPlayer({
                 </label>
               </div>
 
-              {historialPasoActual.length > 0 && (
-                <div className="text-[11px] text-slate-500 tabular-nums">
-                  {historialPasoActual.length === 1
-                    ? '1 evaluación registrada en este paso dentro del intento actual.'
-                    : `${historialPasoActual.length} evaluaciones registradas en este paso (se conserva el historial de correcciones).${
-                        historialPasoActual.some((ev) => !ev.acierto) &&
+              {historialPasoActual.length === 0 ? (
+                <div className="text-[11px] text-slate-500">
+                  Primera evaluación de este paso.
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-600 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-medium text-slate-700">
+                    Estás reevaluando este paso.
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Resultado actual:{' '}
+                    <strong
+                      className={
                         historialPasoActual[historialPasoActual.length - 1].acierto
-                          ? ' Fallo previo corregido.'
-                          : ''
-                      }`}
+                          ? 'text-emerald-800'
+                          : 'text-red-800'
+                      }
+                    >
+                      {historialPasoActual[historialPasoActual.length - 1].acierto
+                        ? 'Correcto'
+                        : 'Incorrecto'}
+                    </strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-slate-500">
+                    {historialPasoActual.length === 1
+                      ? '1 evaluación registrada en este intento'
+                      : `${historialPasoActual.length} evaluaciones registradas (se conserva el historial)`}
+                  </span>
+                  {historialPasoActual.some((ev) => !ev.acierto) &&
+                    historialPasoActual[historialPasoActual.length - 1].acierto && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-emerald-800">
+                          Fallo previo corregido.
+                        </span>
+                      </>
+                    )}
                 </div>
               )}
             </div>

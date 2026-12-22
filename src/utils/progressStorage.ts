@@ -728,13 +728,14 @@ export function obtenerUltimasEvaluacionesPorPaso(
 
 /**
  * Deriva el estado de una resolución exclusivamente a partir de sus evaluaciones y pasos esperados.
+ * Una resolución sin evaluaciones se considera 'no_realizado' (no iniciada).
  */
 export function calcularEstadoResolucion(
   resolucion: ResolucionEjercicio | undefined | null
 ): EstadoResolucionEjercicio {
   if (!resolucion) return 'no_realizado';
   const porPaso = obtenerUltimasEvaluacionesPorPaso(resolucion);
-  if (porPaso.size === 0) return 'en_curso';
+  if (porPaso.size === 0) return 'no_realizado';
 
   const pasosRequeridos = Math.max(1, Math.trunc(resolucion.pasos_esperados));
   if (porPaso.size < pasosRequeridos) {
@@ -806,7 +807,8 @@ export function registrarEvaluacionPaso(
 
 /**
  * Obtiene el estado actual y resumen de un ejercicio en una ronda (o en la ronda activa por defecto).
- * El estado global refleja la resolución más reciente; las resoluciones anteriores se conservan intactas.
+ * El estado global refleja exclusivamente la última resolución con al menos una evaluación real;
+ * las resoluciones vacías heredadas se conservan en el almacenamiento sin ocultar resultados válidos.
  */
 export function calcularEstadoEjercicio(
   progreso: ProgresoLocalV3,
@@ -830,8 +832,10 @@ export function calcularEstadoEjercicio(
     };
   }
 
-  const resoluciones = ronda.resoluciones.filter((res) => res.ejercicioId === ejercicioId);
-  if (resoluciones.length === 0) {
+  const resolucionesValidas = ronda.resoluciones.filter(
+    (res) => res.ejercicioId === ejercicioId && res.evaluaciones.length > 0
+  );
+  if (resolucionesValidas.length === 0) {
     return {
       ejercicioId,
       estado: 'no_realizado',
@@ -844,7 +848,7 @@ export function calcularEstadoEjercicio(
     };
   }
 
-  const ultima = resoluciones[resoluciones.length - 1];
+  const ultima = resolucionesValidas[resolucionesValidas.length - 1];
   const porPaso = obtenerUltimasEvaluacionesPorPaso(ultima);
   let correctos = 0;
   let incorrectos = 0;
@@ -857,7 +861,7 @@ export function calcularEstadoEjercicio(
     ejercicioId,
     estado: calcularEstadoResolucion(ultima),
     resolucion_actual_id: ultima.id,
-    total_resoluciones: resoluciones.length,
+    total_resoluciones: resolucionesValidas.length,
     pasos_evaluados: porPaso.size,
     pasos_esperados: ultima.pasos_esperados,
     pasos_correctos: correctos,
@@ -951,7 +955,8 @@ export function calcularResumenRonda(
   if (!ronda) return null;
 
   const { total_respuestas, total_aciertos } = calcularMatrizYTotales(progreso, { rondaId });
-  const idsEjercicios = new Set(ronda.resoluciones.map((res) => res.ejercicioId));
+  const resolucionesValidas = ronda.resoluciones.filter((res) => res.evaluaciones.length > 0);
+  const idsEjercicios = new Set(resolucionesValidas.map((res) => res.ejercicioId));
 
   let correctos = 0;
   let incorrectos = 0;
@@ -969,7 +974,7 @@ export function calcularResumenRonda(
     nombre: ronda.nombre,
     total_evaluaciones: total_respuestas,
     total_aciertos: total_aciertos,
-    resoluciones_totales: ronda.resoluciones.length,
+    resoluciones_totales: resolucionesValidas.length,
     ejercicios_intentados: idsEjercicios.size,
     ejercicios_correctos: correctos,
     ejercicios_incorrectos: incorrectos,
@@ -997,10 +1002,11 @@ export function seleccionarRondaActiva(
 }
 
 /**
- * Devuelve la resolución más reciente de un ejercicio dentro de la ronda indicada
- * (o de la ronda activa si no se especifica).
+ * Devuelve la resolución más reciente con al menos una evaluación real para un ejercicio
+ * dentro de la ronda indicada (o de la ronda activa si no se especifica).
+ * Ignora resoluciones vacías heredadas sin eliminarlas del historial almacenado.
  */
-export function obtenerUltimaResolucionEjercicio(
+export function obtenerUltimaResolucionValidaEjercicio(
   progreso: ProgresoLocalV3,
   ejercicioId: string,
   rondaId?: string
@@ -1009,9 +1015,25 @@ export function obtenerUltimaResolucionEjercicio(
     ? progreso.rondas.find((r) => r.id === rondaId)
     : obtenerRondaActiva(progreso);
   if (!ronda) return null;
-  const delEjercicio = ronda.resoluciones.filter((res) => res.ejercicioId === ejercicioId);
-  if (delEjercicio.length === 0) return null;
-  return delEjercicio[delEjercicio.length - 1];
+  for (let i = ronda.resoluciones.length - 1; i >= 0; i--) {
+    const res = ronda.resoluciones[i];
+    if (res.ejercicioId === ejercicioId && res.evaluaciones.length > 0) {
+      return res;
+    }
+  }
+  return null;
+}
+
+/**
+ * Devuelve la última resolución válida (con al menos una evaluación real) de un ejercicio
+ * en la ronda indicada (o activa). Se conserva el nombre histórico por compatibilidad.
+ */
+export function obtenerUltimaResolucionEjercicio(
+  progreso: ProgresoLocalV3,
+  ejercicioId: string,
+  rondaId?: string
+): ResolucionEjercicio | null {
+  return obtenerUltimaResolucionValidaEjercicio(progreso, ejercicioId, rondaId);
 }
 
 /**

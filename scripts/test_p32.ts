@@ -9,8 +9,10 @@ import {
   RONDA_INICIAL_ID,
   agregarRonda,
   calcularEstadoEjercicio,
+  calcularEstadoResolucion,
   calcularMatrizYTotales,
   calcularMetricasRonda,
+  calcularResumenRonda,
   cargarProgresoV3,
   compararRondas,
   crearMatrizVacia,
@@ -24,6 +26,7 @@ import {
   obtenerUltimaActividadLegado,
   obtenerUltimaActividadRonda,
   obtenerUltimaResolucionEjercicio,
+  obtenerUltimaResolucionValidaEjercicio,
   registrarEvaluacionPaso,
   registrarEvaluacionSinResolucion,
   seleccionarRondaActiva,
@@ -381,4 +384,155 @@ test('P3.2 — 15, 16, 17, 18, 19 y 20. Migración v2 >60, shim heredado sin pé
   assert.equal(mIni.resoluciones_totales, 0);
   assert.equal(mIni.evaluaciones_historicas_count, 60);
   assert.equal(mIni.legado_respuestas, 65);
+});
+
+test('P3.4 — Caso 1. Incorrecta -> Correcta -> Vacía devuelve correcto y conserva los 3 registros', () => {
+  let p = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
+  p = iniciarResolucion(p, { id: 'r1', ejercicioId: 'P34-C1', curso: '1eso', pasosEsperados: 2, iniciada_en: '2026-12-01T10:01:00.000Z' }).progreso;
+  p = registrarEvaluacionPaso(p, { resolucionId: 'r1', pasoOrden: 1, categoria: 'jerarquia', acierto: true, timestamp: '2026-12-01T10:01:10.000Z' }).progreso;
+  p = registrarEvaluacionPaso(p, { resolucionId: 'r1', pasoOrden: 2, categoria: 'signos', acierto: false, timestamp: '2026-12-01T10:01:20.000Z' }).progreso;
+
+  p = iniciarResolucion(p, { id: 'r2', ejercicioId: 'P34-C1', curso: '1eso', pasosEsperados: 2, iniciada_en: '2026-12-01T10:02:00.000Z' }).progreso;
+  p = registrarEvaluacionPaso(p, { resolucionId: 'r2', pasoOrden: 1, categoria: 'jerarquia', acierto: true, timestamp: '2026-12-01T10:02:10.000Z' }).progreso;
+  p = registrarEvaluacionPaso(p, { resolucionId: 'r2', pasoOrden: 2, categoria: 'signos', acierto: true, timestamp: '2026-12-01T10:02:20.000Z' }).progreso;
+
+  p = iniciarResolucion(p, { id: 'r3-vacia', ejercicioId: 'P34-C1', curso: '1eso', pasosEsperados: 2, iniciada_en: '2026-12-01T10:05:00.000Z' }).progreso;
+
+  assert.equal(p.rondas[0].resoluciones.length, 3);
+  assert.equal(calcularEstadoResolucion(p.rondas[0].resoluciones[2]), 'no_realizado');
+  assert.equal(obtenerUltimaResolucionValidaEjercicio(p, 'P34-C1')?.id, 'r2');
+  assert.equal(obtenerUltimaResolucionEjercicio(p, 'P34-C1')?.id, 'r2');
+
+  const est = calcularEstadoEjercicio(p, 'P34-C1');
+  assert.equal(est.estado, 'correcto');
+  assert.equal(est.resolucion_actual_id, 'r2');
+  assert.equal(est.total_resoluciones, 2);
+  assert.equal(est.pasos_evaluados, 2);
+  assert.equal(est.pasos_correctos, 2);
+
+  const sum = calcularResumenRonda(p, RONDA_INICIAL_ID)!;
+  assert.equal(sum.resoluciones_totales, 2);
+  assert.equal(sum.ejercicios_intentados, 1);
+  assert.equal(sum.ejercicios_correctos, 1);
+  assert.equal(sum.ejercicios_incorrectos, 0);
+  assert.equal(sum.ejercicios_en_curso, 0);
+
+  const met = calcularMetricasRonda(p, RONDA_INICIAL_ID)!;
+  assert.equal(met.ejercicios_correctos, 1);
+  assert.equal(met.resoluciones_totales, 2);
+  assert.equal(met.porcentaje_exito_completados, 100);
+  assert.equal(met.porcentaje_exito_resoluciones, 50);
+  assert.equal(met.ultima_actividad, '2026-12-01T10:02:20.000Z');
+});
+
+test('P3.4 — Casos 2, 3, 4 y 5. Única vacía, correcta + vacía, incompleta real + vacía y correcta + tres vacías', () => {
+  // Caso 2: única resolución vacía -> no_realizado
+  let p2 = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
+  p2 = iniciarResolucion(p2, { id: 'v-unica', ejercicioId: 'P34-C2', curso: '1eso', pasosEsperados: 2, iniciada_en: '2026-12-01T10:01:00.000Z' }).progreso;
+  assert.equal(p2.rondas[0].resoluciones.length, 1);
+  assert.equal(obtenerUltimaResolucionValidaEjercicio(p2, 'P34-C2'), null);
+  assert.equal(calcularEstadoEjercicio(p2, 'P34-C2').estado, 'no_realizado');
+  assert.equal(calcularEstadoEjercicio(p2, 'P34-C2').total_resoluciones, 0);
+  assert.equal(calcularResumenRonda(p2, RONDA_INICIAL_ID)?.resoluciones_totales, 0);
+  assert.equal(calcularResumenRonda(p2, RONDA_INICIAL_ID)?.ejercicios_intentados, 0);
+  assert.equal(calcularMetricasRonda(p2, RONDA_INICIAL_ID)?.ejercicios_iniciados, 0);
+
+  // Caso 3: correcta -> vacía -> correcto
+  let p3 = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
+  p3 = iniciarResolucion(p3, { id: 'c3-1', ejercicioId: 'P34-C3', curso: '1eso', pasosEsperados: 1, iniciada_en: '2026-12-01T10:01:00.000Z' }).progreso;
+  p3 = registrarEvaluacionPaso(p3, { resolucionId: 'c3-1', pasoOrden: 1, categoria: 'jerarquia', acierto: true, timestamp: '2026-12-01T10:01:10.000Z' }).progreso;
+  p3 = iniciarResolucion(p3, { id: 'c3-v', ejercicioId: 'P34-C3', curso: '1eso', pasosEsperados: 1, iniciada_en: '2026-12-01T10:02:00.000Z' }).progreso;
+  assert.equal(calcularEstadoEjercicio(p3, 'P34-C3').estado, 'correcto');
+  assert.equal(obtenerUltimaResolucionValidaEjercicio(p3, 'P34-C3')?.id, 'c3-1');
+  assert.equal(calcularResumenRonda(p3, RONDA_INICIAL_ID)?.ejercicios_correctos, 1);
+
+  // Caso 4: incompleta real (1/2) -> vacía -> en_curso conservando pasos_evaluados = 1
+  let p4 = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
+  p4 = iniciarResolucion(p4, { id: 'c4-1', ejercicioId: 'P34-C4', curso: '2eso', pasosEsperados: 2, iniciada_en: '2026-12-01T10:01:00.000Z' }).progreso;
+  p4 = registrarEvaluacionPaso(p4, { resolucionId: 'c4-1', pasoOrden: 1, categoria: 'fracciones_mcm', acierto: true, timestamp: '2026-12-01T10:01:10.000Z' }).progreso;
+  p4 = iniciarResolucion(p4, { id: 'c4-v', ejercicioId: 'P34-C4', curso: '2eso', pasosEsperados: 2, iniciada_en: '2026-12-01T10:02:00.000Z' }).progreso;
+  const est4 = calcularEstadoEjercicio(p4, 'P34-C4');
+  assert.equal(est4.estado, 'en_curso');
+  assert.equal(est4.resolucion_actual_id, 'c4-1');
+  assert.equal(est4.pasos_evaluados, 1);
+  assert.equal(est4.pasos_correctos, 1);
+  assert.equal(est4.total_resoluciones, 1);
+  assert.equal(calcularResumenRonda(p4, RONDA_INICIAL_ID)?.ejercicios_en_curso, 1);
+  assert.equal(calcularResumenRonda(p4, RONDA_INICIAL_ID)?.resoluciones_totales, 1);
+
+  // Caso 5: correcta -> tres vacías consecutivas -> correcto
+  let p5 = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
+  p5 = iniciarResolucion(p5, { id: 'c5-1', ejercicioId: 'P34-C5', curso: '3eso', pasosEsperados: 1, iniciada_en: '2026-12-01T10:01:00.000Z' }).progreso;
+  p5 = registrarEvaluacionPaso(p5, { resolucionId: 'c5-1', pasoOrden: 1, categoria: 'potencias_raices', acierto: true, timestamp: '2026-12-01T10:01:10.000Z' }).progreso;
+  p5 = iniciarResolucion(p5, { id: 'c5-v1', ejercicioId: 'P34-C5', curso: '3eso', pasosEsperados: 1, iniciada_en: '2026-12-01T10:02:00.000Z' }).progreso;
+  p5 = iniciarResolucion(p5, { id: 'c5-v2', ejercicioId: 'P34-C5', curso: '3eso', pasosEsperados: 1, iniciada_en: '2026-12-01T10:03:00.000Z' }).progreso;
+  p5 = iniciarResolucion(p5, { id: 'c5-v3', ejercicioId: 'P34-C5', curso: '3eso', pasosEsperados: 1, iniciada_en: '2026-12-01T10:04:00.000Z' }).progreso;
+  assert.equal(p5.rondas[0].resoluciones.length, 4);
+  assert.equal(calcularEstadoEjercicio(p5, 'P34-C5').estado, 'correcto');
+  assert.equal(calcularEstadoEjercicio(p5, 'P34-C5').total_resoluciones, 1);
+  assert.equal(calcularResumenRonda(p5, RONDA_INICIAL_ID)?.resoluciones_totales, 1);
+  assert.equal(calcularMetricasRonda(p5, RONDA_INICIAL_ID)?.ejercicios_correctos, 1);
+});
+
+test('P3.4 — Casos 6, 7, 8 y 9. Vacía en otra ronda, evaluación nueva tras vacía, corrección y exportación/importación', () => {
+  // Caso 6: resolución vacía en una ronda distinta no contamina ninguna de las dos rondas.
+  let p = crearProgresoV3Vacio({ ahora: '2026-12-01T09:00:00.000Z' });
+  p = iniciarResolucion(p, { id: 'r6-a', ejercicioId: 'P34-C6', curso: '1eso', pasosEsperados: 1, iniciada_en: '2026-12-01T09:01:00.000Z' }).progreso;
+  p = registrarEvaluacionPaso(p, { resolucionId: 'r6-a', pasoOrden: 1, categoria: 'jerarquia', acierto: true, timestamp: '2026-12-01T09:01:10.000Z' }).progreso;
+  p = agregarRonda(p, 'Ronda B', { id: 'ronda-b', creada_en: '2026-12-02T09:00:00.000Z' }).progreso;
+  p = iniciarResolucion(p, { id: 'r6-bv', ejercicioId: 'P34-C6', curso: '1eso', pasosEsperados: 1, rondaId: 'ronda-b', iniciada_en: '2026-12-02T09:01:00.000Z' }).progreso;
+
+  assert.equal(calcularEstadoEjercicio(p, 'P34-C6', RONDA_INICIAL_ID).estado, 'correcto');
+  assert.equal(calcularEstadoEjercicio(p, 'P34-C6', 'ronda-b').estado, 'no_realizado');
+  const comp6 = compararRondas(p, RONDA_INICIAL_ID, 'ronda-b')!;
+  assert.equal(comp6.rondaA.ejercicios_correctos, 1);
+  assert.equal(comp6.rondaB.ejercicios_iniciados, 0);
+  assert.equal(comp6.rondaB.resoluciones_totales, 0);
+  assert.equal(comp6.rondaB.ultima_actividad, '2026-12-02T09:00:00.000Z');
+  assert.equal(calcularResumenRonda(p, 'ronda-b')?.resoluciones_totales, 0);
+
+  // Caso 7: evaluación nueva después de una resolución vacía heredada (equivalente a App.tsx:handleEvaluar).
+  p = iniciarResolucion(p, { id: 'r7-vacia', ejercicioId: 'P34-C7', curso: '1eso', pasosEsperados: 1, rondaId: 'ronda-b', iniciada_en: '2026-12-02T09:05:00.000Z' }).progreso;
+  let destino = obtenerUltimaResolucionValidaEjercicio(p, 'P34-C7', 'ronda-b');
+  assert.equal(destino, null); // no reutiliza r7-vacia
+  const iniciada = iniciarResolucion(p, { id: 'r7-nueva', ejercicioId: 'P34-C7', curso: '1eso', pasosEsperados: 1, rondaId: 'ronda-b', iniciada_en: '2026-12-02T09:06:00.000Z' });
+  p = iniciada.progreso;
+  destino = iniciada.resolucion;
+  p = registrarEvaluacionPaso(p, { resolucionId: destino.id, pasoOrden: 1, categoria: 'signos', acierto: false, timestamp: '2026-12-02T09:06:10.000Z' }).progreso;
+
+  const vaciaOriginal = p.rondas[1].resoluciones.find((r) => r.id === 'r7-vacia')!;
+  const nuevaReal = p.rondas[1].resoluciones.find((r) => r.id === 'r7-nueva')!;
+  assert.equal(vaciaOriginal.evaluaciones.length, 0);
+  assert.equal(nuevaReal.evaluaciones.length, 1);
+  assert.equal(calcularEstadoEjercicio(p, 'P34-C7', 'ronda-b').estado, 'incorrecto');
+  assert.equal(calcularEstadoEjercicio(p, 'P34-C7', 'ronda-b').total_resoluciones, 1);
+
+  // Caso 8: corrección de un paso incorrecto a correcto en r7-nueva conserva el historial y actualiza métricas.
+  p = registrarEvaluacionPaso(p, { resolucionId: 'r7-nueva', pasoOrden: 1, categoria: 'signos', acierto: true, timestamp: '2026-12-02T09:07:00.000Z' }).progreso;
+  assert.equal(calcularEstadoEjercicio(p, 'P34-C7', 'ronda-b').estado, 'correcto');
+  const metB = calcularMetricasRonda(p, 'ronda-b')!;
+  assert.equal(metB.pasos_actuales_aciertos, 1);
+  assert.equal(metB.pasos_actuales_fallos, 0);
+  assert.equal(metB.porcentaje_actual_pasos, 100);
+  assert.equal(metB.evaluaciones_pasos, 2);
+  assert.equal(metB.fallos_pasos, 1);
+  assert.equal(metB.correcciones_pasos, 1);
+
+  // Caso 9: exportación e importación preservan íntegramente las resoluciones vacías heredadas y calculan estados correctos.
+  const exported = JSON.stringify(exportarProgresoJSON(p));
+  const storage = new MockStorage();
+  const imp = importarProgresoJSON(exported, crearProgresoV3Vacio(), {
+    modo: 'sustituir',
+    autorizado: true,
+    adapter: storage,
+    persistir: true,
+  });
+  assert.equal(imp.ok, true);
+  const recargado = cargarProgresoV3(storage).progreso;
+  assert.equal(recargado.rondas[1].resoluciones.length, 3); // r6-bv, r7-vacia, r7-nueva
+  assert.equal(recargado.rondas[1].resoluciones.find((r) => r.id === 'r7-vacia')?.evaluaciones.length, 0);
+  assert.equal(calcularEstadoEjercicio(recargado, 'P34-C6', RONDA_INICIAL_ID).estado, 'correcto');
+  assert.equal(calcularEstadoEjercicio(recargado, 'P34-C6', 'ronda-b').estado, 'no_realizado');
+  assert.equal(calcularEstadoEjercicio(recargado, 'P34-C7', 'ronda-b').estado, 'correcto');
+  assert.equal(calcularResumenRonda(recargado, 'ronda-b')?.resoluciones_totales, 1);
 });

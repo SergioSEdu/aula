@@ -30,6 +30,7 @@ import {
   NIVELES_DIFICULTAD,
   type CategoriaErrorId,
   type CursoESO,
+  type EstadoResolucionEjercicio,
   type ModalidadActividad,
   type NivelDificultad,
   type ProgresoLocalV3,
@@ -41,7 +42,7 @@ import {
   guardarProgresoV3,
   iniciarResolucion,
   obtenerRondaActiva,
-  obtenerUltimaResolucionEjercicio,
+  obtenerUltimaResolucionValidaEjercicio,
   proyectarASesionV2,
   registrarEvaluacionPaso,
   reiniciarProgresoV3,
@@ -66,6 +67,7 @@ export default function App() {
   const [busqueda, setBusqueda] = useState('');
   const [filtroDif, setFiltroDif] = useState<'todos' | NivelDificultad>('todos');
   const [filtroMod, setFiltroMod] = useState<'todos' | ModalidadActividad>('todos');
+  const [filtroProgreso, setFiltroProgreso] = useState<'todos' | EstadoResolucionEjercicio>('todos');
   const [mostrarPuentes, setMostrarPuentes] = useState(false);
   const [mostrarTeoria, setMostrarTeoria] = useState(true);
   const [cargaInicial] = useState(() => cargarProgresoV3());
@@ -84,11 +86,26 @@ export default function App() {
 
   const bancoCurso = useMemo(() => obtenerBancoPorCurso(curso), [curso]);
 
+  const estadosPorEjercicio = useMemo(() => {
+    const mapa = new Map<string, EstadoResolucionEjercicio>();
+    for (const ej of bancoCurso) {
+      mapa.set(
+        ej.id,
+        calcularEstadoEjercicio(progresoV3, ej.id, progresoV3.ronda_activa_id).estado
+      );
+    }
+    return mapa;
+  }, [bancoCurso, progresoV3]);
+
   const bancoFiltrado = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     return bancoCurso.filter((ej) => {
       if (filtroDif !== 'todos' && ej.dificultad !== filtroDif) return false;
       if (filtroMod !== 'todos' && ej.modalidad !== filtroMod) return false;
+      if (filtroProgreso !== 'todos') {
+        const estadoEj = estadosPorEjercicio.get(ej.id) ?? 'no_realizado';
+        if (estadoEj !== filtroProgreso) return false;
+      }
       if (!q) return true;
       const modLabel =
         MODALIDADES_ACTIVIDAD.find((m) => m.id === ej.modalidad)?.label.toLowerCase() ?? '';
@@ -101,7 +118,7 @@ export default function App() {
         modLabel.includes(q)
       );
     });
-  }, [bancoCurso, busqueda, filtroDif, filtroMod]);
+  }, [bancoCurso, busqueda, filtroDif, filtroMod, filtroProgreso, estadosPorEjercicio]);
 
   const safeIdx =
     bancoFiltrado.length === 0 ? 0 : Math.min(ejercicioIdx, bancoFiltrado.length - 1);
@@ -113,6 +130,7 @@ export default function App() {
     setBusqueda('');
     setFiltroDif('todos');
     setFiltroMod('todos');
+    setFiltroProgreso('todos');
     setBorradorNuevoIntento(null);
   };
 
@@ -145,7 +163,7 @@ export default function App() {
   const resolucionActual = useMemo(
     () =>
       ejercicioActual
-        ? obtenerUltimaResolucionEjercicio(
+        ? obtenerUltimaResolucionValidaEjercicio(
             progresoV3,
             ejercicioActual.id,
             progresoV3.ronda_activa_id
@@ -186,7 +204,7 @@ export default function App() {
 
     let res = debeCrearNueva
       ? null
-      : obtenerUltimaResolucionEjercicio(
+      : obtenerUltimaResolucionValidaEjercicio(
           actual,
           ejercicioActual.id,
           actual.ronda_activa_id
@@ -967,11 +985,11 @@ export default function App() {
                       {cursoMeta.corto}
                     </button>
                     <span aria-hidden="true">/</span>
-                    <span className="text-slate-900 font-medium">Operaciones combinadas</span>
+                    <span className="text-slate-900 font-medium">Números, operaciones y cálculo</span>
                   </>
                 ) : (
                   <>
-                    <span className="text-slate-700">Operaciones combinadas</span>
+                    <span className="text-slate-700">Números, operaciones y cálculo</span>
                     <span aria-hidden="true">/</span>
                     <span className="text-slate-900 font-medium">{cursoMeta.corto}</span>
                   </>
@@ -981,9 +999,12 @@ export default function App() {
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
                 <div>
                   <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-slate-900">
-                    Operaciones combinadas · {cursoMeta.nombre}
+                    Números, operaciones y cálculo · {cursoMeta.nombre}
                   </h1>
-                  <div className="flex flex-wrap items-center gap-3 mt-1.5 text-sm text-slate-600">
+                  <p className="text-sm text-slate-500 mt-1 italic">
+                    Práctica y diagnóstico del sentido numérico.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3 mt-1 text-sm text-slate-600">
                     <span>{cursoMeta.objetivo}</span>
                     <button
                       type="button"
@@ -1189,16 +1210,62 @@ export default function App() {
                       ))}
                     </select>
                   </label>
+                  <div className="flex flex-wrap gap-1" role="group" aria-label="Filtrar por progreso">
+                    {(
+                      [
+                        { id: 'todos', label: 'Todos' },
+                        { id: 'no_realizado', label: 'Sin iniciar' },
+                        { id: 'en_curso', label: 'En curso' },
+                        { id: 'correcto', label: 'Correctos' },
+                        { id: 'incorrecto', label: 'Incorrectos' },
+                      ] as const
+                    ).map((op) => (
+                      <button
+                        key={op.id}
+                        type="button"
+                        onClick={() => {
+                          setFiltroProgreso(op.id);
+                          setEjercicioIdx(0);
+                        }}
+                        className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                          filtroProgreso === op.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {op.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="max-h-[540px] overflow-y-auto divide-y divide-slate-100">
                   {bancoFiltrado.length === 0 ? (
                     <div className="p-6 text-center text-xs text-slate-500">
-                      Sin ejercicios para ese filtro.
+                      No hay ejercicios que coincidan con los filtros seleccionados.
                     </div>
                   ) : (
                     bancoFiltrado.map((ej, idx) => {
                       const active = idx === safeIdx;
+                      const estadoEj = estadosPorEjercicio.get(ej.id) ?? 'no_realizado';
+                      const dotClass =
+                        estadoEj === 'correcto'
+                          ? 'bg-emerald-500'
+                          : estadoEj === 'incorrecto'
+                          ? 'bg-red-500'
+                          : estadoEj === 'en_curso'
+                          ? 'bg-amber-500'
+                          : active
+                          ? 'bg-slate-500'
+                          : 'bg-slate-300';
+                      const estadoSrLabel =
+                        estadoEj === 'correcto'
+                          ? 'Correcto'
+                          : estadoEj === 'incorrecto'
+                          ? 'Incorrecto'
+                          : estadoEj === 'en_curso'
+                          ? 'En curso'
+                          : 'Sin iniciar';
                       const difLabel =
                         ej.control_dominio && ej.control_dominio.tipo !== 'valido'
                           ? 'Dominio'
@@ -1217,7 +1284,14 @@ export default function App() {
                           }`}
                         >
                           <div className={`flex items-center justify-between gap-2 text-[11px] ${active ? 'text-slate-300' : 'text-slate-500'}`}>
-                            <span className="font-mono font-semibold tabular-nums">{ej.id}</span>
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`inline-block w-2 h-2 rounded-full shrink-0 ${dotClass}`}
+                                aria-hidden="true"
+                              />
+                              <span className="sr-only">{estadoSrLabel}</span>
+                              <span className="font-mono font-semibold tabular-nums">{ej.id}</span>
+                            </span>
                             <span className="truncate">
                               {difLabel}
                               {modCorto ? ` · ${modCorto}` : ''}
@@ -1382,7 +1456,7 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white mt-12">
         <div className="max-w-6xl mx-auto px-4 md:px-8 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500">
           <div className="text-slate-500">
-            Sergio S. Edu · Sergio Somalo · Recursos educativos sin registro de alumnado.
+            Sergio Somalo · Recursos Educativos
           </div>
           <div className="flex items-center gap-5">
             <button

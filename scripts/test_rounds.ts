@@ -258,7 +258,7 @@ test('9, 10, 11 y 12. Estados derivados y resultado general basado en la resoluc
   }).progreso;
   assert.equal(calcularEstadoEjercicio(p, '2ESO-001').estado, 'correcto');
 
-  // Segunda resolución más reciente del mismo ejercicio: en_curso -> incorrecto.
+  // Segunda resolución más reciente del mismo ejercicio: vacía mantiene 'correcto' de r1.
   p = iniciarResolucion(p, {
     id: 'r2',
     ejercicioId: '2ESO-001',
@@ -266,7 +266,10 @@ test('9, 10, 11 y 12. Estados derivados y resultado general basado en la resoluc
     pasosEsperados: 2,
     iniciada_en: '2026-12-10T10:05:00.000Z',
   }).progreso;
-  assert.equal(calcularEstadoEjercicio(p, '2ESO-001').estado, 'en_curso');
+  assert.equal(calcularEstadoResolucion(p.rondas[0].resoluciones[1]), 'no_realizado');
+  assert.equal(calcularEstadoEjercicio(p, '2ESO-001').estado, 'correcto');
+
+  // Primera evaluación real en r2 -> ahora sí pasa a 'en_curso'.
   p = registrarEvaluacionPaso(p, {
     resolucionId: 'r2',
     pasoOrden: 1,
@@ -274,6 +277,7 @@ test('9, 10, 11 y 12. Estados derivados y resultado general basado en la resoluc
     acierto: false,
     timestamp: '2026-12-10T10:05:10.000Z',
   }).progreso;
+  assert.equal(calcularEstadoEjercicio(p, '2ESO-001').estado, 'en_curso');
   p = registrarEvaluacionPaso(p, {
     resolucionId: 'r2',
     pasoOrden: 2,

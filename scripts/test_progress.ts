@@ -353,7 +353,7 @@ test('9. Dos resoluciones independientes del mismo ejercicio conservan ambas y r
   }).progreso;
   assert.equal(calcularEstadoEjercicio(p, '1ESO-001').estado, 'incorrecto');
 
-  // Segunda resolución independiente: en_curso -> correcto
+  // Segunda resolución independiente: vacía (no iniciada todavía) no oculta el resultado previo
   const r2 = iniciarResolucion(p, {
     ejercicioId: '1ESO-001',
     curso: '1eso',
@@ -361,9 +361,11 @@ test('9. Dos resoluciones independientes del mismo ejercicio conservan ambas y r
     iniciada_en: '2026-12-01T10:05:00.000Z',
   });
   p = r2.progreso;
-  assert.equal(calcularEstadoEjercicio(p, '1ESO-001').estado, 'en_curso');
-  assert.equal(calcularEstadoEjercicio(p, '1ESO-001').total_resoluciones, 2);
+  assert.equal(calcularEstadoResolucion(r2.resolucion), 'no_realizado');
+  assert.equal(calcularEstadoEjercicio(p, '1ESO-001').estado, 'incorrecto');
+  assert.equal(calcularEstadoEjercicio(p, '1ESO-001').total_resoluciones, 1);
 
+  // Al registrar la primera evaluación real pasa a 'en_curso' y cuenta como segunda resolución.
   p = registrarEvaluacionPaso(p, {
     resolucionId: r2.resolucion.id,
     pasoOrden: 1,
@@ -371,6 +373,9 @@ test('9. Dos resoluciones independientes del mismo ejercicio conservan ambas y r
     acierto: true,
     timestamp: '2026-12-01T10:05:10.000Z',
   }).progreso;
+  assert.equal(calcularEstadoEjercicio(p, '1ESO-001').estado, 'en_curso');
+  assert.equal(calcularEstadoEjercicio(p, '1ESO-001').total_resoluciones, 2);
+
   p = registrarEvaluacionPaso(p, {
     resolucionId: r2.resolucion.id,
     pasoOrden: 2,

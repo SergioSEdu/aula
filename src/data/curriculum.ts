@@ -65,7 +65,7 @@ export interface ModuloMatematicas {
 export const MODULOS_MATEMATICAS: ModuloMatematicas[] = [
   {
     id: 'operaciones-combinadas',
-    titulo: 'Operaciones combinadas y sentido numérico',
+    titulo: 'Números, operaciones y cálculo',
     estado: 'activo',
     descripcion: 'Jerarquía de operaciones, enteros, fracciones y generatriz, potencias, notación científica, radicales, cálculo financiero (4.º A), racionalización y logaritmos (4.º B).',
     cursosDisponibles: ['primaria6', '1eso', '2eso', '3eso', '4eso_a', '4eso_b'],

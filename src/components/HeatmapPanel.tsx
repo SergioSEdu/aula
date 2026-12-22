@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Download, RotateCcw } from 'lucide-react';
 import {
   CATEGORIAS_ERROR,
   CURSOS_META,
@@ -61,8 +61,8 @@ export function HeatmapPanel({
   };
 
   return (
-    <section className="space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-6">
+    <section className="space-y-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <p className="text-xs font-medium text-slate-500 mb-1">
             Tu progreso se guarda en este dispositivo
@@ -71,7 +71,7 @@ export function HeatmapPanel({
             Mi progreso y mapa de calor
           </h2>
           <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-            Consulta en qué tipos de fallo necesitas reforzar según tus autoevaluaciones paso a paso. Puedes descargar una copia de tu resumen o reiniciar cuando quieras.
+            Consulta en qué tipos de fallo necesitas reforzar según tus autoevaluaciones paso a paso.
           </p>
         </div>
 
@@ -118,58 +118,28 @@ export function HeatmapPanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-slate-200 rounded-lg p-5">
-          <div className="text-xs text-slate-500">Pasos autoevaluados</div>
-          <div className="text-3xl font-semibold text-slate-900 mt-1 tabular-nums">
-            {sesion.total_respuestas}
-          </div>
-          <div className="text-xs text-slate-500 mt-1">Solo en este dispositivo</div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-5">
-          <div className="text-xs text-slate-500">Porcentaje de acierto</div>
-          <div className="text-3xl font-semibold text-slate-900 mt-1 tabular-nums">
-            {porcentajeGlobal === null ? '—' : `${porcentajeGlobal} %`}
-          </div>
-          <div className="text-xs text-slate-500 mt-1 tabular-nums">
-            {sesion.total_aciertos} aciertos · {sesion.total_respuestas - sesion.total_aciertos} fallos
-          </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between">
+      {storageError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 p-4 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950"
+        >
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" />
           <div>
-            <div className="text-xs text-slate-500">Siguiente paso recomendado</div>
-            <div className="text-sm font-semibold text-slate-900 mt-1">
-              {recomendacion.cursoNombre} · {recomendacion.categoriaNombre}
-            </div>
-            <p className="text-xs text-slate-600 mt-1">{recomendacion.motivo}</p>
+            <span className="font-semibold">Aviso de almacenamiento local: </span>
+            <span>{storageError}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => onIrACurso(recomendacion.curso)}
-            className="mt-3 self-start text-xs font-semibold text-slate-900 underline underline-offset-4 hover:text-slate-600 cursor-pointer"
-          >
-            Practicar {recomendacion.cursoNombre}
-          </button>
         </div>
-      </div>
-
-      {progresoV3 && onCrearRonda && onSeleccionarRonda && (
-        <RoundsPanel
-          progreso={progresoV3}
-          storageError={storageError}
-          onCrearRonda={onCrearRonda}
-          onSeleccionarRonda={onSeleccionarRonda}
-        />
       )}
 
+      {/* PRIMER BLOQUE: Mapa de calor protagonista */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="py-3.5 px-4 min-w-[200px]">Tipo de error</th>
+                <th className="py-3 px-4 min-w-[200px]">Tipo de error</th>
                 {CURSOS_META.map((c) => (
-                  <th key={c.id} className="py-3.5 px-3 text-center whitespace-nowrap">
+                  <th key={c.id} className="py-3 px-3 text-center whitespace-nowrap">
                     {c.corto}
                   </th>
                 ))}
@@ -178,7 +148,7 @@ export function HeatmapPanel({
             <tbody className="divide-y divide-slate-100 text-sm">
               {CATEGORIAS_ERROR.map((cat) => (
                 <tr key={cat.id}>
-                  <td className="py-3.5 px-4">
+                  <td className="py-3 px-4">
                     <div className="font-medium text-slate-900">{cat.label}</div>
                     <div className="text-xs text-slate-500 mt-0.5">{cat.descripcion}</div>
                   </td>
@@ -187,7 +157,7 @@ export function HeatmapPanel({
                     const total = cell.aciertos + cell.fallos;
                     const pct = total > 0 ? Math.round((cell.aciertos / total) * 100) : null;
                     return (
-                      <td key={curso.id} className="py-3 px-2.5 text-center">
+                      <td key={curso.id} className="py-2.5 px-2.5 text-center">
                         <div
                           className={`px-2 py-2 rounded-md border text-xs tabular-nums ${intensidadCelda(
                             cell.aciertos,
@@ -214,6 +184,51 @@ export function HeatmapPanel({
           </table>
         </div>
       </div>
+
+      {/* Resumen compacto bajo el mapa */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Pasos autoevaluados</div>
+          <div className="text-2xl font-semibold text-slate-900 mt-1 tabular-nums">
+            {sesion.total_respuestas}
+          </div>
+          <div className="text-xs text-slate-500 mt-0.5">Solo en este dispositivo</div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-lg p-4">
+          <div className="text-xs text-slate-500">Porcentaje de acierto</div>
+          <div className="text-2xl font-semibold text-slate-900 mt-1 tabular-nums">
+            {porcentajeGlobal === null ? '—' : `${porcentajeGlobal} %`}
+          </div>
+          <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+            {sesion.total_aciertos} aciertos · {sesion.total_respuestas - sesion.total_aciertos} fallos
+          </div>
+        </div>
+        <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col justify-between">
+          <div>
+            <div className="text-xs text-slate-500">Siguiente paso recomendado</div>
+            <div className="text-sm font-semibold text-slate-900 mt-1">
+              {recomendacion.cursoNombre} · {recomendacion.categoriaNombre}
+            </div>
+            <p className="text-xs text-slate-600 mt-0.5">{recomendacion.motivo}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onIrACurso(recomendacion.curso)}
+            className="mt-2.5 self-start text-xs font-semibold text-slate-900 underline underline-offset-4 hover:text-slate-600 cursor-pointer"
+          >
+            Practicar {recomendacion.cursoNombre}
+          </button>
+        </div>
+      </div>
+
+      {/* SEGUNDO BLOQUE: Evolución entre rondas (plegable, cerrada inicialmente) */}
+      {progresoV3 && onCrearRonda && onSeleccionarRonda && (
+        <RoundsPanel
+          progreso={progresoV3}
+          onCrearRonda={onCrearRonda}
+          onSeleccionarRonda={onSeleccionarRonda}
+        />
+      )}
     </section>
   );
 }
