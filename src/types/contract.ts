@@ -416,6 +416,67 @@ export interface ResumenEjercicioProgreso {
   pasos_incorrectos: number;
 }
 
+export interface MetricasCategoriaRonda {
+  categoria: CategoriaErrorId;
+  aciertos: number;
+  fallos: number;
+  total_evaluaciones: number;
+  porcentaje_acierto: number | null;
+}
+
+export interface MetricasRonda {
+  rondaId: string;
+  nombre: string;
+  creada_en: string;
+  cerrada_en?: string;
+  ultima_actividad: string;
+  ejercicios_iniciados: number;
+  ejercicios_completados: number;
+  ejercicios_correctos: number;
+  ejercicios_incorrectos: number;
+  ejercicios_en_curso: number;
+  resoluciones_totales: number;
+  /** Porcentaje calculado exclusivamente como ejercicios_correctos / ejercicios_completados * 100. */
+  porcentaje_exito_completados: number | null;
+  /** Total de evaluaciones por paso registradas en resoluciones de esta ronda (excluye legado v2). */
+  evaluaciones_pasos: number;
+  aciertos_pasos: number;
+  fallos_pasos: number;
+  por_categoria: Record<CategoriaErrorId, MetricasCategoriaRonda>;
+  /** Evaluaciones históricas migradas de v2 (no asignadas a resoluciones de esta ronda). */
+  evaluaciones_historicas_count: number;
+  tiene_legado_agregado: boolean;
+  legado_respuestas: number;
+  legado_aciertos: number;
+}
+
+export interface DiferenciaCategoriaRonda {
+  categoria: CategoriaErrorId;
+  aciertos_a: number;
+  fallos_a: number;
+  total_a: number;
+  porcentaje_a: number | null;
+  aciertos_b: number;
+  fallos_b: number;
+  total_b: number;
+  porcentaje_b: number | null;
+  delta_porcentaje: number | null;
+}
+
+export interface ComparacionRondas {
+  rondaA: MetricasRonda;
+  rondaB: MetricasRonda;
+  delta_ejercicios_iniciados: number;
+  delta_ejercicios_completados: number;
+  delta_ejercicios_correctos: number;
+  delta_ejercicios_incorrectos: number;
+  delta_ejercicios_en_curso: number;
+  delta_porcentaje_exito: number | null;
+  delta_evaluaciones_pasos: number;
+  denominadores_distintos: boolean;
+  por_categoria: DiferenciaCategoriaRonda[];
+}
+
 export interface ExportacionProgresoJSON {
   tipo: 'aula_progreso_local';
   version: '3.0.0';

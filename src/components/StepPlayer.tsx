@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,8 +16,14 @@ import {
   NIVELES_DIFICULTAD,
   type CategoriaErrorId,
   type EjercicioCombinado,
+  type EstadoResolucionEjercicio,
   type NivelJerarquia,
+  type ResolucionEjercicio,
 } from '../types/contract';
+import {
+  obtenerHistorialPaso,
+  obtenerUltimasEvaluacionesPorPaso,
+} from '../utils/progressStorage';
 import { MathDisplay } from './MathDisplay';
 
 const NIVEL_STYLE: Record<NivelJerarquia, { label: string; badge: string }> = {
@@ -39,6 +45,28 @@ const NIVEL_STYLE: Record<NivelJerarquia, { label: string; badge: string }> = {
   },
 };
 
+const ESTADO_EJERCICIO_STYLE: Record<
+  EstadoResolucionEjercicio,
+  { label: string; className: string }
+> = {
+  no_realizado: {
+    label: 'Sin iniciar en esta ronda',
+    className: 'bg-slate-100 text-slate-600 border-slate-200',
+  },
+  en_curso: {
+    label: 'En curso',
+    className: 'bg-blue-50 text-blue-900 border-blue-200',
+  },
+  incorrecto: {
+    label: 'Con fallos',
+    className: 'bg-red-50 text-red-900 border-red-200',
+  },
+  correcto: {
+    label: 'Correcto',
+    className: 'bg-emerald-50 text-emerald-900 border-emerald-200',
+  },
+};
+
 interface StepPlayerProps {
   ejercicio: EjercicioCombinado;
   onPrevEjercicio: () => void;
@@ -46,6 +74,10 @@ interface StepPlayerProps {
   onEvaluar: (pasoOrden: number, acierto: boolean, categoria: CategoriaErrorId) => void;
   hasPrevEjercicio: boolean;
   hasNextEjercicio: boolean;
+  nombreRondaActiva?: string;
+  resolucionActual?: ResolucionEjercicio | null;
+  estadoEjercicio?: EstadoResolucionEjercicio;
+  onIniciarNuevaResolucion?: () => void;
 }
 
 export function StepPlayer({
@@ -55,6 +87,10 @@ export function StepPlayer({
   onEvaluar,
   hasPrevEjercicio,
   hasNextEjercicio,
+  nombreRondaActiva,
+  resolucionActual = null,
+  estadoEjercicio = 'no_realizado',
+  onIniciarNuevaResolucion,
 }: StepPlayerProps) {
   const [pasoIdx, setPasoIdx] = useState(0); // 0 = enunciado inicial, 1..N = pasos
   const [mostrarAlternativo, setMostrarAlternativo] = useState(false);
@@ -62,7 +98,6 @@ export function StepPlayer({
   const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<CategoriaErrorId>(
     ejercicio.categoria_principal
   );
-  const [evaluaciones, setEvaluaciones] = useState<Record<number, boolean>>({});
   const [forzarFallbackTexto, setForzarFallbackTexto] = useState(false);
 
   const nivelLabel =
@@ -71,23 +106,52 @@ export function StepPlayer({
     ? MODALIDADES_ACTIVIDAD.find((m) => m.id === ejercicio.modalidad)?.label ?? ejercicio.modalidad
     : null;
 
+  const ultimasPorPaso = useMemo(
+    () => (resolucionActual ? obtenerUltimasEvaluacionesPorPaso(resolucionActual) : new Map()),
+    [resolucionActual]
+  );
+
+  const evaluaciones = useMemo(() => {
+    const map: Record<number, boolean> = {};
+    for (const [orden, ev] of ultimasPorPaso.entries()) {
+      map[orden] = ev.acierto;
+    }
+    return map;
+  }, [ultimasPorPaso]);
+
   useEffect(() => {
     setPasoIdx(0);
     setMostrarAlternativo(false);
     setMostrarPista(false);
     setCategoriaSeleccionada(ejercicio.categoria_principal);
-    setEvaluaciones({});
   }, [ejercicio.id, ejercicio.categoria_principal]);
 
   const totalPasos = ejercicio.pasos.length;
   const pasoActual = pasoIdx > 0 ? ejercicio.pasos[pasoIdx - 1] : null;
   const enFinal = pasoIdx === totalPasos;
 
+  // Al cambiar de paso o de resolución, proponer la última categoría evaluada para ese paso
+  // o la categoría propia del paso sin arrastrar la del paso anterior.
+  useEffect(() => {
+    if (!pasoActual) {
+      setCategoriaSeleccionada(ejercicio.categoria_principal);
+      return;
+    }
+    const previa = ultimasPorPaso.get(pasoActual.orden);
+    setCategoriaSeleccionada(previa ? previa.categoria : pasoActual.categoria_error);
+  }, [pasoActual, ultimasPorPaso, ejercicio.categoria_principal]);
+
+  const historialPasoActual = useMemo(
+    () => (pasoActual ? obtenerHistorialPaso(resolucionActual, pasoActual.orden) : []),
+    [resolucionActual, pasoActual]
+  );
+
   const marcarAutoevaluacion = (acierto: boolean) => {
     const orden = pasoActual ? pasoActual.orden : 1;
-    setEvaluaciones((prev) => ({ ...prev, [orden]: acierto }));
     onEvaluar(orden, acierto, categoriaSeleccionada);
   };
+
+  const estadoMeta = ESTADO_EJERCICIO_STYLE[estadoEjercicio];
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -115,6 +179,17 @@ export function StepPlayer({
           )}
           <span aria-hidden="true">·</span>
           <span>{ejercicio.origen === 'curado' ? 'Caso curado' : 'Semilla determinista'}</span>
+          {nombreRondaActiva && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-medium text-slate-700">Ronda: {nombreRondaActiva}</span>
+              <span
+                className={`inline-block px-2 py-0.5 text-[11px] font-medium rounded border ${estadoMeta.className}`}
+              >
+                {estadoMeta.label}
+              </span>
+            </>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -144,6 +219,20 @@ export function StepPlayer({
           >
             <ArrowRight className="w-4 h-4" />
           </button>
+          {resolucionActual && onIniciarNuevaResolucion && (
+            <button
+              type="button"
+              onClick={() => {
+                onIniciarNuevaResolucion();
+                setPasoIdx(0);
+                setMostrarAlternativo(false);
+              }}
+              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Comenzar una nueva resolución independiente en la ronda activa sin perder la anterior"
+            >
+              Nuevo intento
+            </button>
+          )}
         </div>
       </div>
 
@@ -424,51 +513,66 @@ export function StepPlayer({
             )}
 
             {/* Autoevaluación del paso y selector de categoría de error */}
-            <div className="pt-4 border-t border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-medium text-slate-700">
-                  ¿Lo hiciste bien en tu cuaderno?
-                </span>
-                <button
-                  type="button"
-                  onClick={() => marcarAutoevaluacion(true)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                    evaluaciones[pasoActual.orden] === true
-                      ? 'bg-emerald-700 text-white border-emerald-700'
-                      : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
-                  }`}
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  Sí
-                </button>
-                <button
-                  type="button"
-                  onClick={() => marcarAutoevaluacion(false)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                    evaluaciones[pasoActual.orden] === false
-                      ? 'bg-red-700 text-white border-red-700'
-                      : 'bg-white text-red-800 border-red-300 hover:bg-red-50'
-                  }`}
-                >
-                  <X className="w-3.5 h-3.5" />
-                  No
-                </button>
+            <div className="pt-4 border-t border-slate-200 space-y-2.5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs font-medium text-slate-700">
+                    ¿Lo hiciste bien en tu cuaderno?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => marcarAutoevaluacion(true)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      evaluaciones[pasoActual.orden] === true
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Sí
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => marcarAutoevaluacion(false)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      evaluaciones[pasoActual.orden] === false
+                        ? 'bg-red-700 text-white border-red-700'
+                        : 'bg-white text-red-800 border-red-300 hover:bg-red-50'
+                    }`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    No
+                  </button>
+                </div>
+
+                <label className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                  <span className="font-medium text-slate-700">Categoría de este paso:</span>
+                  <select
+                    value={categoriaSeleccionada}
+                    onChange={(e) => setCategoriaSeleccionada(e.target.value as CategoriaErrorId)}
+                    className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900"
+                  >
+                    {CATEGORIAS_ERROR.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
 
-              <label className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                <span className="font-medium text-slate-700">Categoría de error:</span>
-                <select
-                  value={categoriaSeleccionada}
-                  onChange={(e) => setCategoriaSeleccionada(e.target.value as CategoriaErrorId)}
-                  className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900"
-                >
-                  {CATEGORIAS_ERROR.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {historialPasoActual.length > 0 && (
+                <div className="text-[11px] text-slate-500 tabular-nums">
+                  {historialPasoActual.length === 1
+                    ? '1 evaluación registrada en este paso dentro del intento actual.'
+                    : `${historialPasoActual.length} evaluaciones registradas en este paso (se conserva el historial de correcciones).${
+                        historialPasoActual.some((ev) => !ev.acierto) &&
+                        historialPasoActual[historialPasoActual.length - 1].acierto
+                          ? ' Fallo previo corregido.'
+                          : ''
+                      }`}
+                </div>
+              )}
             </div>
           </div>
         )}

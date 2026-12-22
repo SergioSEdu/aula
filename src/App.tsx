@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -32,12 +32,21 @@ import {
   type CursoESO,
   type ModalidadActividad,
   type NivelDificultad,
+  type ProgresoLocalV3,
 } from './types/contract';
 import {
-  cargarSesionMapaCalor,
-  registrarAutoevaluacion,
-  reiniciarSesionMapaCalor,
-} from './utils/heatmapStorage';
+  agregarRonda,
+  calcularEstadoEjercicio,
+  cargarProgresoV3,
+  guardarProgresoV3,
+  iniciarResolucion,
+  obtenerRondaActiva,
+  obtenerUltimaResolucionEjercicio,
+  proyectarASesionV2,
+  registrarEvaluacionPaso,
+  reiniciarProgresoV3,
+  seleccionarRondaActiva,
+} from './utils/progressStorage';
 
 type VistaPortal =
   | 'portada'
@@ -59,7 +68,15 @@ export default function App() {
   const [filtroMod, setFiltroMod] = useState<'todos' | ModalidadActividad>('todos');
   const [mostrarPuentes, setMostrarPuentes] = useState(false);
   const [mostrarTeoria, setMostrarTeoria] = useState(true);
-  const [sesion, setSesion] = useState(() => cargarSesionMapaCalor());
+  const [cargaInicial] = useState(() => cargarProgresoV3());
+  const [progresoV3, setProgresoV3] = useState<ProgresoLocalV3>(cargaInicial.progreso);
+  const progresoRef = useRef<ProgresoLocalV3>(cargaInicial.progreso);
+  const [rawPreservado, setRawPreservado] = useState<string | undefined>(
+    cargaInicial.rawPreservado
+  );
+  const [storageError, setStorageError] = useState<string | null>(cargaInicial.error ?? null);
+  const sesion = useMemo(() => proyectarASesionV2(progresoV3), [progresoV3]);
+  const rondaActiva = useMemo(() => obtenerRondaActiva(progresoV3), [progresoV3]);
 
   const bancoCurso = useMemo(() => obtenerBancoPorCurso(curso), [curso]);
 
@@ -107,25 +124,102 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const aplicarProgreso = (siguiente: ProgresoLocalV3) => {
+    progresoRef.current = siguiente;
+    setProgresoV3(siguiente);
+    // Si el almacenamiento original estaba dañado, no sobrescribirlo silenciosamente.
+    if (rawPreservado !== undefined) return;
+    const guardado = guardarProgresoV3(siguiente);
+    if (!guardado.ok) {
+      setStorageError(guardado.error ?? 'No se pudo guardar el progreso en este navegador.');
+    } else if (storageError) {
+      setStorageError(null);
+    }
+  };
+
+  const resolucionActual = useMemo(
+    () =>
+      ejercicioActual
+        ? obtenerUltimaResolucionEjercicio(
+            progresoV3,
+            ejercicioActual.id,
+            progresoV3.ronda_activa_id
+          )
+        : null,
+    [progresoV3, ejercicioActual]
+  );
+
+  const estadoEjercicioActual = useMemo(
+    () =>
+      ejercicioActual
+        ? calcularEstadoEjercicio(
+            progresoV3,
+            ejercicioActual.id,
+            progresoV3.ronda_activa_id
+          ).estado
+        : 'no_realizado',
+    [progresoV3, ejercicioActual]
+  );
+
   const handleEvaluar = (
     pasoOrden: number,
     acierto: boolean,
     categoria: CategoriaErrorId
   ) => {
     if (!ejercicioActual) return;
-    setSesion((prev) =>
-      registrarAutoevaluacion(prev, {
+    let actual = progresoRef.current;
+    let res = obtenerUltimaResolucionEjercicio(
+      actual,
+      ejercicioActual.id,
+      actual.ronda_activa_id
+    );
+    if (!res) {
+      const iniciada = iniciarResolucion(actual, {
         ejercicioId: ejercicioActual.id,
         curso: ejercicioActual.curso,
-        pasoOrden,
-        acierto,
-        categoria,
-      })
-    );
+        pasosEsperados: Math.max(1, ejercicioActual.pasos.length),
+        rondaId: actual.ronda_activa_id,
+      });
+      actual = iniciada.progreso;
+      res = iniciada.resolucion;
+    }
+    const evaluada = registrarEvaluacionPaso(actual, {
+      resolucionId: res.id,
+      pasoOrden,
+      categoria,
+      acierto,
+    });
+    aplicarProgreso(evaluada.progreso);
+  };
+
+  const handleIniciarNuevaResolucion = () => {
+    if (!ejercicioActual) return;
+    const actual = progresoRef.current;
+    const iniciada = iniciarResolucion(actual, {
+      ejercicioId: ejercicioActual.id,
+      curso: ejercicioActual.curso,
+      pasosEsperados: Math.max(1, ejercicioActual.pasos.length),
+      rondaId: actual.ronda_activa_id,
+    });
+    aplicarProgreso(iniciada.progreso);
+  };
+
+  const handleCrearRonda = (nombre: string) => {
+    const creada = agregarRonda(progresoRef.current, nombre, { activar: true });
+    aplicarProgreso(creada.progreso);
+  };
+
+  const handleSeleccionarRonda = (rondaId: string) => {
+    const actualizado = seleccionarRondaActiva(progresoRef.current, rondaId);
+    aplicarProgreso(actualizado);
   };
 
   const handleResetSesion = () => {
-    setSesion(reiniciarSesionMapaCalor());
+    const reinicio = reiniciarProgresoV3();
+    progresoRef.current = reinicio.progreso;
+    setProgresoV3(reinicio.progreso);
+    setRawPreservado(undefined);
+    setStorageError(reinicio.resultado.ok ? null : reinicio.resultado.error ?? null);
   };
 
   const puente = PUENTES_ESPIRAL[curso];
@@ -877,25 +971,41 @@ export default function App() {
                 </div>
               </div>
 
-              <div
-                className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/80 rounded-lg w-fit"
-                role="group"
-                aria-label="Cambiar de curso"
-              >
-                {CURSOS_META.map((c) => (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div
+                  className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/80 rounded-lg w-fit"
+                  role="group"
+                  aria-label="Cambiar de curso"
+                >
+                  {CURSOS_META.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => cambiarCurso(c.id)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        curso === c.id
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {c.corto}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-600">
+                  <span>
+                    Ronda activa:{' '}
+                    <strong className="text-slate-900">{rondaActiva.nombre}</strong>
+                  </span>
                   <button
-                    key={c.id}
                     type="button"
-                    onClick={() => cambiarCurso(c.id)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      curso === c.id
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    onClick={() => setVista('progreso')}
+                    className="font-semibold text-slate-900 underline underline-offset-4 hover:text-slate-600 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {c.corto}
+                    Gestionar o comparar
                   </button>
-                ))}
+                </div>
               </div>
             </div>
 
@@ -1110,6 +1220,10 @@ export default function App() {
                     onEvaluar={handleEvaluar}
                     hasPrevEjercicio={safeIdx > 0}
                     hasNextEjercicio={safeIdx < bancoFiltrado.length - 1}
+                    nombreRondaActiva={rondaActiva.nombre}
+                    resolucionActual={resolucionActual}
+                    estadoEjercicio={estadoEjercicioActual}
+                    onIniciarNuevaResolucion={handleIniciarNuevaResolucion}
                   />
                 ) : (
                   <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
@@ -1171,6 +1285,10 @@ export default function App() {
             sesion={sesion}
             onResetSesion={handleResetSesion}
             onIrACurso={(c) => irALab(c, 'tema')}
+            progresoV3={progresoV3}
+            storageError={storageError}
+            onCrearRonda={handleCrearRonda}
+            onSeleccionarRonda={handleSeleccionarRonda}
           />
         )}
 

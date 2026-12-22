@@ -4,17 +4,23 @@ import {
   CATEGORIAS_ERROR,
   CURSOS_META,
   type CursoESO,
+  type ProgresoLocalV3,
   type SesionMapaCalor,
 } from '../types/contract';
 import {
   calcularRecomendacion,
   descargarJSON,
 } from '../utils/heatmapStorage';
+import { RoundsPanel } from './RoundsPanel';
 
 interface HeatmapPanelProps {
   sesion: SesionMapaCalor;
   onResetSesion: () => void;
   onIrACurso: (curso: CursoESO) => void;
+  progresoV3?: ProgresoLocalV3;
+  storageError?: string | null;
+  onCrearRonda?: (nombre: string) => void;
+  onSeleccionarRonda?: (rondaId: string) => void;
 }
 
 function intensidadCelda(aciertos: number, fallos: number): string {
@@ -31,6 +37,10 @@ export function HeatmapPanel({
   sesion,
   onResetSesion,
   onIrACurso,
+  progresoV3,
+  storageError,
+  onCrearRonda,
+  onSeleccionarRonda,
 }: HeatmapPanelProps) {
   const [confirmandoReset, setConfirmandoReset] = useState(false);
   const recomendacion = calcularRecomendacion(sesion);
@@ -142,6 +152,15 @@ export function HeatmapPanel({
           </button>
         </div>
       </div>
+
+      {progresoV3 && onCrearRonda && onSeleccionarRonda && (
+        <RoundsPanel
+          progreso={progresoV3}
+          storageError={storageError}
+          onCrearRonda={onCrearRonda}
+          onSeleccionarRonda={onSeleccionarRonda}
+        />
+      )}
 
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
