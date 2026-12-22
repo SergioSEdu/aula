@@ -1,10 +1,10 @@
 /**
- * Motor declarativo y extensible de reglas curriculares para AULA (Fase 4B).
+ * Motor declarativo y extensible de reglas curriculares para AULA.
  *
- * IMPORTANTE: las reglas marcadas con `fuenteEstado: 'provisional'` proceden
- * de `src/data/curriculum.ts` y de las pautas aportadas por el responsable
- * del proyecto. Cuando el documento curricular ampliado se incorpore al
- * repositorio, podrá verificarse cada límite y pasar a `'documentada'`.
+ * Contrastado frente a `AULA_CURRICULUM/MATEMATICAS/sentido-numerico-operaciones-combinadas.md`
+ * (estado: `contrastada`). Las reglas con respaldo literal en el estudio se marcan como
+ * `fuenteEstado: 'documentada'`; los matices no cerrados por el documento permanecen como
+ * `fuenteEstado: 'provisional'` o emiten `not_verified`.
  */
 
 import type {
@@ -195,7 +195,7 @@ function crearIncidencia(
     tipo: datos.tipo,
     justificacion: datos.justificacion,
     recomendacion: datos.recomendacion,
-    alcance: datos.alcance ?? ctx.alcanceInferido,
+    alcance: ctx.ejercicio.alcance_curricular ?? datos.alcance ?? ctx.alcanceInferido,
     fuenteEstado: ctx.fuenteEstadoDefecto === 'documentada' ? 'documentada' : regla.fuenteEstado,
     cursoReferenciaPropuesto: datos.cursoReferenciaPropuesto,
     candidatoSuperior: datos.candidatoSuperior,
@@ -289,8 +289,14 @@ function analizarRadicales1ESO(s: string): {
   return { negativos, noExactos };
 }
 
-/** Detecta si un campo matemático de 4B plantea una ecuación logarítmica con incógnita x. */
-const RE_ECUACION_LOG = /log[^\n=]*\([^)]*\bx\b[^)]*\)[^\n]*=/i;
+/**
+ * Detecta ecuaciones logarítmicas compuestas con incógnita x en 4B.
+ * Excluye la definición directa `log_a(x) = c` / `x si log_a(x) = c`, respaldada
+ * explícitamente por la §6.2 del estudio curricular (log_a b = c ⇔ a^c = b).
+ */
+const RE_ECUACION_LOG_COMPUESTA = /log[^\n=]*\([^)]*\bx\b[^)]*\)[^\n]*=/i;
+const RE_DEFINICION_LOG_DIRECTA =
+  /^\s*(?:x\s+si\s+)?log(?:_\{?\d+\}?)?\s*\(\s*x\s*\)\s*=\s*[-−]?\d+(?:\s*\/\s*\d+)?\s*$/i;
 
 /** Detecta un exponente fraccionario sin reducir (p. ej., 2/4, 4/4, 6/4). */
 function gcdPos(a: number, b: number): number {
@@ -324,7 +330,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['primaria6'],
     descripcion: '6.º Primaria no debe introducir números negativos como contenido operativo.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -368,7 +374,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['primaria6'],
     descripcion: '6.º Primaria no debe introducir exponentes negativos ni fraccionarios.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -415,7 +421,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['primaria6'],
     descripcion: '6.º Primaria no debe usar corchetes/llaves ni anidación compleja de paréntesis.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -443,8 +449,8 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
               descripcion: 'Doble anidación de paréntesis en 6.º Primaria.',
               severidad: 'warning',
               tipo: 'incidencia_curricular',
-              justificacion: 'No contiene corchetes, pero supera la jerarquía de un solo nivel de paréntesis.',
-              recomendacion: 'Confirmar en el documento curricular si se admite como ampliación o clasificar como Superior (1.º ESO).',
+              justificacion: 'No contiene corchetes, pero supera la jerarquía de paréntesis simples de un solo nivel (§2.1 y §2.2).',
+              recomendacion: 'Valorar si se mantiene como ampliación controlada o se clasifica como Superior (1.º ESO).',
               cursoReferenciaPropuesto: '1eso',
               candidatoSuperior: true,
             })
@@ -459,7 +465,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     id: 'P6-VALOR-ABSOLUTO',
     materia: MATERIA_POR_DEFECTO,
     cursos: ['primaria6'],
-    descripcion: '6.º Primaria no debe introducir valor absoluto como procedimiento.',
+    descripcion: 'Distingue el uso formal de valor absoluto del uso incidental de barras en explicaciones de 6.º Primaria.',
     fuenteEstado: 'provisional',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
@@ -468,8 +474,6 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
         if (f.representacion === 'interna') {
           if (!obsInternaRegistrada && /\bAbs\s*\(/.test(f.texto)) {
             obsInternaRegistrada = true;
-            // Representación interna (*_sympy): se registra como observación técnica,
-            // NO como incidencia curricular si no se expone al alumnado.
             ctx.observacionesInternas.push({
               idEjercicio: ctx.ejercicio.id,
               curso: ctx.ejercicio.curso,
@@ -482,34 +486,53 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
           }
           continue;
         }
-        const matchVisible =
+        const matchFormal =
           f.texto.match(/\bAbs\s*\([^)]*\)/) ?? f.texto.match(/\|\s*\d+\s*[−-]\s*\d+\s*\|/);
-        if (matchVisible) {
+        if (matchFormal) {
           out.push(
             crearIncidencia(ctx, f.campo, this, {
-              evidencia: `${f.etiqueta}: ${matchVisible[0]}`,
-              descripcion: 'Uso visible de valor absoluto en ejercicio de 6.º Primaria.',
+              evidencia: `${f.etiqueta}: ${matchFormal[0]}`,
+              descripcion: 'Uso formal visible de valor absoluto en expresión de 6.º Primaria.',
               severidad: 'warning',
               tipo: 'incidencia_curricular',
-              justificacion: 'El valor absoluto formal pertenece a 1.º ESO.',
-              recomendacion: 'Evitar exponer valor absoluto al alumnado y restar siempre el mayor menos el menor.',
+              alcance: 'puente',
+              cursoReferenciaPropuesto: '1eso',
+              justificacion: 'El concepto formal de valor absoluto se introduce en 1.º ESO (§3.1).',
+              recomendacion: 'Evitar notación formal en la expresión o presentarla como puente hacia 1.º ESO.',
             })
           );
           break;
         }
       }
+      // En prosa: distinguir concepto formal ("valor absoluto") de barras incidentales (aviso didáctico).
       for (const f of ctx.prosa) {
         if (f.representacion === 'interna') continue;
-        const m = f.texto.match(/\|\s*\d+\s*[−-]\s*\d+\s*\|/);
-        if (m) {
+        const mFormal = f.texto.match(/\bvalor\s+absoluto\b/i);
+        if (mFormal && !esMencionNegada(f.texto, mFormal.index ?? 0)) {
           out.push(
             crearIncidencia(ctx, f.campo, this, {
-              evidencia: `${f.etiqueta}: ${m[0]}`,
-              descripcion: 'Notación de valor absoluto |a − b| en explicación de 6.º Primaria.',
+              evidencia: `${f.etiqueta}: ${mFormal[0]}`,
+              descripcion: 'Referencia formal al concepto de valor absoluto en explicación de 6.º Primaria.',
+              severidad: 'warning',
+              tipo: 'incidencia_curricular',
+              alcance: 'puente',
+              cursoReferenciaPropuesto: '1eso',
+              justificacion: 'El valor absoluto formal pertenece a 1.º ESO (§3.1).',
+              recomendacion: 'Sustituir por «mayor menos menor» o etiquetar explícitamente como puente.',
+            })
+          );
+          break;
+        }
+        const mBarras = f.texto.match(/\|\s*\d+\s*[−-]\s*\d+\s*\|/);
+        if (mBarras && !/\bmayor\s*(?:menos|[−-])\s*menor\b/i.test(f.texto)) {
+          out.push(
+            crearIncidencia(ctx, f.campo, this, {
+              evidencia: `${f.etiqueta}: ${mBarras[0]}`,
+              descripcion: 'Uso incidental de barras |a − b| para expresar una diferencia positiva en explicación de 6.º Primaria.',
               severidad: 'warning',
               tipo: 'aviso_didactico',
-              justificacion: 'Puede confundir al alumnado al mostrar una resta que daría negativo antes de tomar barras.',
-              recomendacion: 'Sustituir por «mayor − menor» en la explicación paso a paso.',
+              justificacion: 'No implica enseñar valor absoluto formal; es un criterio didáctico de claridad expositiva en 6.º Primaria.',
+              recomendacion: 'Preferir la explicación verbal «mayor menos menor» para evitar confusión con restas negativas.',
             })
           );
           break;
@@ -522,8 +545,8 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     id: 'P6-RAD-LOG-INCOGNITA',
     materia: MATERIA_POR_DEFECTO,
     cursos: ['primaria6'],
-    descripcion: '6.º Primaria no introduce radicales, logaritmos ni álgebra formal.',
-    fuenteEstado: 'provisional',
+    descripcion: '6.º Primaria no introduce radicales visibles ni logaritmos.',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -534,7 +557,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
               descripcion: 'Logaritmo detectado en 6.º Primaria.',
               severidad: 'error',
               tipo: 'incidencia_curricular',
-              justificacion: 'Los logaritmos corresponden a 4.º ESO Matemáticas B.',
+              justificacion: 'Los logaritmos corresponden a 4.º ESO Matemáticas B (§6.2).',
               recomendacion: 'Eliminar o reubicar en 4.º ESO B.',
               cursoReferenciaPropuesto: '4eso_b',
               candidatoSuperior: true,
@@ -561,7 +584,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
               descripcion: 'Radical visible detectado en 6.º Primaria.',
               severidad: 'error',
               tipo: 'incidencia_curricular',
-              justificacion: 'Las raíces cuadradas se introducen en 1.º ESO.',
+              justificacion: 'Las raíces cuadradas se introducen en 1.º ESO (§3.1).',
               recomendacion: 'Reubicar en 1.º ESO (exactas) o 3.º ESO (no exactas).',
               cursoReferenciaPropuesto: '1eso',
               candidatoSuperior: true,
@@ -570,18 +593,58 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
           break;
         }
       }
-      if (ctx.ejercicio.expresion_texto.includes('?')) {
+      return out;
+    },
+  },
+  {
+    id: 'P6-INCOGNITA-Y-PROCEDIMIENTOS',
+    materia: MATERIA_POR_DEFECTO,
+    cursos: ['primaria6'],
+    descripcion: 'No penaliza incógnitas simbólicas (?) por sí solas; evalúa por separado procedimientos avanzados asociados.',
+    fuenteEstado: 'provisional',
+    evaluar(ctx) {
+      const out: IncidenciaCurricular[] = [];
+      const expr = ctx.ejercicio.expresion_texto;
+      const tieneIncognitaSimbolica = expr.includes('?');
+
+      // Búsqueda inversa con cuadrados (?²) → ampliación controlada, no infracción curricular.
+      if (tieneIncognitaSimbolica && /\?\s*[²^]/.test(expr)) {
         out.push(
           crearIncidencia(ctx, 'expresion_texto', this, {
-            evidencia: `expresion_texto: ${ctx.ejercicio.expresion_texto}`,
-            descripcion: 'Incógnita intuitiva «?» en razonamiento inverso de 6.º Primaria.',
-            severidad: 'not_verified',
-            tipo: 'falta_informacion',
-            justificacion: 'No usa álgebra formal (x), pero conviene confirmar su encaje con el documento curricular original.',
-            recomendacion: 'Revisar como aritmética inversa intuitiva frente a iniciación algebraica.',
+            evidencia: `expresion_texto: ${expr}`,
+            descripcion: 'Búsqueda inversa de cuadrados junto a incógnita simbólica «?» en 6.º Primaria.',
+            severidad: 'warning',
+            tipo: 'aviso_didactico',
+            alcance: 'ampliacion_controlada',
+            cursoReferenciaPropuesto: '1eso',
+            justificacion: 'La incógnita simbólica no es infracción en 6.º, pero invertir cuadrados se aproxima a la raíz cuadrada de 1.º ESO (§3.1).',
+            recomendacion: 'Conservar como ampliación controlada si se resuelve por tanteo en naturales sin exigir notación radical.',
           })
         );
       }
+
+      // División formal/implícita entre una fracción → puente hacia 2.º ESO (§4.2).
+      const pasoDivFraccion = (ctx.ejercicio.pasos ?? []).find((p) =>
+        /\bdividir\s+entre\s+\d+\s*\/\s*\d+/i.test(p.regla)
+      );
+      const exprDivFraccion = /\d+\s*:\s*\(\s*\d+\s*\/\s*\d+|\d+\s*:\s*\d+\s*\/\s*\d+/.test(expr);
+      if (pasoDivFraccion || exprDivFraccion) {
+        out.push(
+          crearIncidencia(ctx, pasoDivFraccion ? 'pasos' : 'expresion_texto', this, {
+            evidencia: pasoDivFraccion
+              ? `paso ${pasoDivFraccion.orden}.regla: ${pasoDivFraccion.regla}`
+              : `expresion_texto: ${expr}`,
+            descripcion: 'División entre una fracción detectada en ejercicio de 6.º Primaria.',
+            severidad: 'warning',
+            tipo: 'aviso_didactico',
+            alcance: 'puente',
+            cursoReferenciaPropuesto: '2eso',
+            justificacion: 'La división formal de fracciones se consolida en 2.º ESO (§4.2); abordada por partes unitarias funciona como aprendizaje puente.',
+            recomendacion: 'Mantener el apoyo intuitivo por partes o etiquetar como contenido puente si se asigna alcance.',
+          })
+        );
+      }
+
       return out;
     },
   },
@@ -592,7 +655,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['1eso'],
     descripcion: '1.º ESO no debe introducir exponentes negativos.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -620,7 +683,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['1eso'],
     descripcion: '1.º ESO solo admite raíces cuadradas exactas de enteros positivos.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -648,8 +711,8 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
                 descripcion: 'Trampa didáctica de dominio: raíz cuadrada de radicando negativo.',
                 severidad: 'warning',
                 tipo: 'aviso_didactico',
-                justificacion: 'Desviación intencionada y etiquetada (control_dominio = raiz_par_negativa) para detectar imposibilidad en ℝ.',
-                recomendacion: 'Confirmar en el documento curricular si esta trampa se mantiene en 1.º ESO o se traslada a 3.º ESO.',
+                justificacion: 'Desviación intencionada y etiquetada (control_dominio = raiz_par_negativa) para detectar imposibilidad en ℝ (§3.4 veta operar con raíces de negativos).',
+                recomendacion: 'Confirmar pedagógicamente si esta trampa de detección se mantiene en 1.º ESO o se traslada a 3.º ESO.',
                 alcance: 'trampa_dominio',
                 cursoReferenciaPropuesto: '3eso',
               })
@@ -693,7 +756,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['1eso'],
     descripcion: '1.º ESO no introduce racionalización, logaritmos ni números complejos.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -771,7 +834,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['2eso'],
     descripcion: '2.º ESO no introduce radicales ordinarios, exponentes fraccionarios, intervalos ni logaritmos.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -861,22 +924,29 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     id: '2ESO-NOTACION-CIENTIFICA-ALCANCE',
     materia: MATERIA_POR_DEFECTO,
     cursos: ['2eso'],
-    descripcion: 'Verificar el techo de notación científica en 2.º ESO frente al estudio curricular ampliado.',
-    fuenteEstado: 'provisional',
+    descripcion: 'Reconoce operaciones en notación científica (básica, producto, cociente, suma, resta y ajuste de exponentes) como válidas en 2.º ESO (§4.1 y §4.3).',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       if (!/notaci[óo]n cient[íi]fica/i.test(ctx.ejercicio.bloque)) return [];
-      const esSumaOrden = /suma|distinto orden/i.test(ctx.ejercicio.bloque);
+      // Fase 4D.2: las operaciones estándar en notación científica en 2.º ESO no se marcan
+      // como not_verified por defecto; los contenidos ajenos (logaritmos, irracionales,
+      // radicales, intervalos) quedan cubiertos por 2ESO-RAD-EXPFRAC-INT.
+      const esOperacionEstandar =
+        /notaci[óo]n cient[íi]fica/i.test(ctx.ejercicio.bloque) &&
+        !RE_LOG_MAT.test(ctx.ejercicio.expresion_texto) &&
+        !RE_RADICAL.test(ctx.ejercicio.expresion_texto) &&
+        !/[πe]|\\pi\b/.test(ctx.ejercicio.expresion_texto);
+      if (esOperacionEstandar) return [];
+
       return [
         crearIncidencia(ctx, 'bloque', this, {
           evidencia: `${ctx.ejercicio.bloque}: ${ctx.ejercicio.expresion_texto}`,
-          descripcion: esSumaOrden
-            ? 'Notación científica con suma de distinto orden en 2.º ESO pendiente de confirmación.'
-            : 'Iniciación a notación científica en 2.º ESO pendiente de confirmación exacta de alcance.',
+          descripcion: 'Operación en notación científica combinada con elementos fuera del alcance ordinario de 2.º ESO.',
           severidad: 'not_verified',
           tipo: 'falta_informacion',
-          justificacion: 'Sin el documento curricular ampliado adjunto no se puede confirmar si las operaciones de notación científica se reservan a 3.º ESO.',
-          recomendacion: 'Cotejar con el estudio curricular (posible ampliación controlada o traslado a 3.º ESO).',
-          cursoReferenciaPropuesto: esSumaOrden ? '3eso' : undefined,
+          justificacion: 'El bloque de notación científica incorpora símbolos o estructuras no cubiertos por §4.1 y §4.3.',
+          recomendacion: 'Revisar manualmente si corresponde a 3.º ESO.',
+          cursoReferenciaPropuesto: '3eso',
         }),
       ];
     },
@@ -888,7 +958,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['3eso'],
     descripcion: '3.º ESO no introduce logaritmos, racionalización compleja ni números complejos.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -952,8 +1022,8 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
             descripcion: 'Racionalización simple de monomio (a/√b) en 3.º ESO.',
             severidad: 'warning',
             tipo: 'incidencia_curricular',
-            justificacion: 'No es conjugado ni índice n, pero la racionalización formal suele reservarse a 4.º ESO Mat. B.',
-            recomendacion: 'Valorar como ampliación voluntaria (Superior) con curso de referencia 4.º ESO Mat. B.',
+            justificacion: 'La barrera explícita de §5.4 prohíbe binomios con raíces; §6.2 sitúa a/√b en 4.º ESO Mat. B, sin precisar si el monomio cabe como ampliación en 3.º ESO.',
+            recomendacion: 'Valorar como ampliación controlada en 3.º ESO o nivel Superior (referencia 4.º ESO Mat. B).',
             cursoReferenciaPropuesto: '4eso_b',
             candidatoSuperior: true,
           })
@@ -983,7 +1053,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     id: '3ESO-EXP-FRAC-NOTACION',
     materia: MATERIA_POR_DEFECTO,
     cursos: ['3eso'],
-    descripcion: 'Revisión de exponentes fraccionarios sin simplificar en 3.º ESO.',
+    descripcion: 'Criterio didáctico de notación sobre exponentes fraccionarios sin simplificar en 3.º ESO (no es barrera curricular).',
     fuenteEstado: 'provisional',
     evaluar(ctx) {
       const hit = detectarExpFracSinReducir(ctx.ejercicio.expresion_texto);
@@ -991,10 +1061,10 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
       return [
         crearIncidencia(ctx, 'expresion_texto', this, {
           evidencia: `${hit} en "${ctx.ejercicio.expresion_texto}"`,
-          descripcion: 'Exponente fraccionario no irreducible en el enunciado.',
+          descripcion: 'Recomendación didáctica: exponente fraccionario no irreducible en el enunciado.',
           severidad: 'warning',
           tipo: 'aviso_didactico',
-          justificacion: 'Es matemáticamente válido, pero conviene reducir fracciones en el exponente o justificar por qué comparten denominador.',
+          justificacion: 'No constituye un incumplimiento curricular: es una sugerencia de notación para facilitar la simplificación previa.',
           recomendacion: 'Simplificar la fracción o indicar en el paso que parte de un índice común.',
         }),
       ];
@@ -1007,7 +1077,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['4eso_a'],
     descripcion: '4.º ESO Mat. A no convierte logaritmos ni racionalización en contenido ordinario.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -1096,7 +1166,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['4eso_b'],
     descripcion: '4.º ESO Mat. B admite racionalización y logaritmos en ℝ, pero no números complejos.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.matematicos) {
@@ -1157,28 +1227,52 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     id: '4B-TECHO-CURRICULAR',
     materia: MATERIA_POR_DEFECTO,
     cursos: ['4eso_b'],
-    descripcion: 'Revisión del techo curricular en 4.º ESO Mat. B (ecuaciones log., demostración, aproximación y suma telescópica).',
+    descripcion: 'Distingue contenidos nucleares de §6.2, ampliaciones controladas y contenidos puente hacia Bachillerato en 4.º ESO Mat. B.',
     fuenteEstado: 'provisional',
     evaluar(ctx) {
       const expr = ctx.ejercicio.expresion_texto;
       const bloque = ctx.ejercicio.bloque;
-      const esEcuacionLog = RE_ECUACION_LOG.test(expr) || /ecuaci[óo]n.*log/i.test(bloque);
+      // §6.2 respalda directamente la definición log_a(b) = c ⇔ a^c = b (ej. 4B-012, 4B-D06)
+      // y la racionalización por conjugados simple o encadenada/telescópica (ej. 4B-D26).
+      if (RE_DEFINICION_LOG_DIRECTA.test(expr)) return [];
+
+      const esEcuacionLog = RE_ECUACION_LOG_COMPUESTA.test(expr) || /ecuaci[óo]n.*log/i.test(bloque);
       const esDemostracionCambioBase = /demostrar.*cambio de base/i.test(bloque);
       const esTiempoDuplicacion = /duplicaci[óo]n/i.test(bloque);
-      const esTelescopicaConjugados = /tres t[ée]rminos/i.test(bloque) && /√/.test(expr);
 
-      if (esEcuacionLog || esDemostracionCambioBase || esTiempoDuplicacion || esTelescopicaConjugados) {
+      // Ampliación controlada dentro de 4.º ESO B: justificar una fórmula explícita de §6.2.
+      if (esDemostracionCambioBase) {
         return [
           crearIncidencia(ctx, 'bloque', this, {
             evidencia: `${bloque}: ${expr}`,
-            descripcion: 'Ejercicio de techo alto en 4.º ESO Mat. B pendiente de confirmación curricular.',
-            severidad: 'not_verified',
-            tipo: 'falta_informacion',
-            justificacion: 'Sin el documento curricular ampliado original no puede confirmarse si este procedimiento es ordinario de 4.º B o ampliación hacia 1.º de Bachillerato.',
-            recomendacion: 'Revisar manualmente y decidir si permanece en experto o pasa a Superior.',
+            descripcion: 'Ampliación controlada: demostración algebraica de la fórmula del cambio de base (§6.2).',
+            severidad: 'warning',
+            tipo: 'aviso_didactico',
+            alcance: 'ampliacion_controlada',
+            justificacion: 'No infringe §6.3 (no es teoría de grupos ni anillos); profundiza en una fórmula ya incluida en §6.2 sin exigirse como contenido ordinario.',
+            recomendacion: 'Mantener como ampliación controlada para alumnado avanzado de 4.º ESO Mat. B.',
           }),
         ];
       }
+
+      // Contenidos puente hacia 1.º de Bachillerato: no prohibidos en ESO, pero no nucleares.
+      if (esEcuacionLog || esTiempoDuplicacion) {
+        return [
+          crearIncidencia(ctx, 'bloque', this, {
+            evidencia: `${bloque}: ${expr}`,
+            descripcion: esTiempoDuplicacion
+              ? 'Contenido puente hacia Bachillerato: modelización exponencial resuelta con logaritmos.'
+              : 'Contenido puente hacia Bachillerato: ecuación logarítmica compuesta con incógnita x.',
+            severidad: 'warning',
+            tipo: 'aviso_didactico',
+            alcance: 'puente',
+            cursoReferenciaPropuesto: '1bachillerato',
+            justificacion: 'Se apoya en propiedades de §6.2 sin infringir §6.3, pero su desarrollo formal suele consolidarse en 1.º de Bachillerato.',
+            recomendacion: 'Conservar como ejercicio puente sin presentarlo como requisito ordinario exigible en 4.º ESO Mat. B.',
+          }),
+        ];
+      }
+
       return [];
     },
   },
@@ -1189,7 +1283,7 @@ const REGLAS_MATEMATICAS: ReglaCurricular[] = [
     materia: MATERIA_POR_DEFECTO,
     cursos: ['primaria6', '1eso', '2eso', '3eso', '4eso_a', '4eso_b'],
     descripcion: 'No introducir números complejos como contenido operativo en ninguna etapa de Primaria/ESO.',
-    fuenteEstado: 'provisional',
+    fuenteEstado: 'documentada',
     evaluar(ctx) {
       const out: IncidenciaCurricular[] = [];
       for (const f of ctx.prosa) {

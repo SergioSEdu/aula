@@ -1,9 +1,11 @@
 import { obtenerBancoCompleto, verificarReduccionExacta } from '../data/bankGenerator';
 import { ExactFrac } from '../math/exactEngine';
 import {
+  ALCANCES_CURRICULARES_IDS,
   CURSOS_IDS,
   MODALIDADES_ACTIVIDAD,
   NIVELES_DIFICULTAD,
+  type AlcanceCurricular,
   type CandidatoSuperior,
   type ConfigAuditorCurricular,
   type CursoESO,
@@ -14,6 +16,7 @@ import {
   type ReporteAuditoria,
   type ResumenCursoAuditoria,
   type SeveridadCurricular,
+  type TipoHallazgoAuditoria,
 } from '../types/contract';
 import {
   MATERIA_POR_DEFECTO,
@@ -76,6 +79,18 @@ export function auditarBancoCurricular(
     warning: 0,
     error: 0,
     not_verified: 0,
+  };
+
+  const conteoPorAlcance = Object.fromEntries(
+    ALCANCES_CURRICULARES_IDS.map((a) => [a, 0])
+  ) as Record<AlcanceCurricular, number>;
+
+  const conteoPorTipo: Record<TipoHallazgoAuditoria, number> = {
+    error_matematico: 0,
+    incidencia_curricular: 0,
+    aviso_didactico: 0,
+    falta_informacion: 0,
+    error_estructural: 0,
   };
 
   const vistos = new Map<string, number>();
@@ -220,6 +235,8 @@ export function auditarBancoCurricular(
 
       if (inc.severidad !== 'ok') {
         resCurso.totalIncidencias++;
+        conteoPorAlcance[inc.alcance] = (conteoPorAlcance[inc.alcance] ?? 0) + 1;
+        conteoPorTipo[inc.tipo] = (conteoPorTipo[inc.tipo] ?? 0) + 1;
       }
 
       if (inc.severidad === 'error') {
@@ -239,6 +256,7 @@ export function auditarBancoCurricular(
         severidad: mapearSeveridadHallazgo(inc.severidad),
         ambito: inc.alcance === 'trampa_dominio' ? 'dominio' : 'barreras_lomloe',
         tipo: inc.tipo,
+        alcance: inc.alcance,
         reglaId: inc.reglaId,
         curso: inc.curso,
         campo: inc.campo,
@@ -414,6 +432,9 @@ export function auditarBancoCurricular(
   const totalIncidenciasCurriculares =
     erroresCurriculares + advertenciasCurriculares + noVerificadosCurriculares;
 
+  const reglasDocumentadas = reglas.filter((r) => r.fuenteEstado === 'documentada').length;
+  const reglasProvisionales = reglas.length - reglasDocumentadas;
+
   // Resumen curricular honesto (jamás emite 'ok' fijo cuando hay incidencias)
   hallazgos.push({
     severidad: mapearSeveridadHallazgo(severidadCurricularGlobal),
@@ -428,10 +449,8 @@ export function auditarBancoCurricular(
         : undefined,
     idReferencia: 'Resumen de barreras curriculares',
     mensaje:
-      `Ejercicios con incidencias: ${ejerciciosConIncidencias}/${ejercicios.length} · Incidencias individuales: ${totalIncidenciasCurriculares} (errores: ${erroresCurriculares}, avisos: ${advertenciasCurriculares}, sin verificar: ${noVerificadosCurriculares}) · Reglas sin verificar: ${reglasNoVerificadasSet.size} · Obs. internas (*_sympy): ${observacionesTecnicasInternas.length} · Candidatos a Superior: ${candidatosSuperior.length}` +
-      (fuenteCurricular === 'provisional'
-        ? ' (reglas provisionales; falta el documento curricular ampliado en el repositorio).'
-        : '.'),
+      `Ejercicios con incidencias: ${ejerciciosConIncidencias}/${ejercicios.length} · Incidencias individuales: ${totalIncidenciasCurriculares} (errores: ${erroresCurriculares}, avisos: ${advertenciasCurriculares}, sin verificar: ${noVerificadosCurriculares}) · Alcance (ampliación: ${conteoPorAlcance.ampliacion_controlada}, puente: ${conteoPorAlcance.puente}, dominio: ${conteoPorAlcance.trampa_dominio}, sin clasificar: ${conteoPorAlcance.sin_clasificar}) · Obs. internas (*_sympy): ${observacionesTecnicasInternas.length} · Candidatos a Superior: ${candidatosSuperior.length}` +
+      ` (contraste frente a AULA_CURRICULUM/: ${reglasDocumentadas} reglas documentadas, ${reglasProvisionales} provisionales).`,
   });
 
   if (casosDominioDetectados > 0) {
@@ -486,6 +505,8 @@ export function auditarBancoCurricular(
     erroresCurriculares,
     advertenciasCurriculares,
     noVerificadosCurriculares,
+    conteoPorAlcance,
+    conteoPorTipo,
     incidenciasCurriculares,
     observacionesTecnicasInternas,
     candidatosSuperior,

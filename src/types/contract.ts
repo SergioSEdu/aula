@@ -61,10 +61,61 @@ export const NIVELES_DIFICULTAD: Array<{
 
 export type AlcanceCurricular =
   | 'nuclear'
-  | 'repaso'
   | 'ampliacion_controlada'
+  | 'puente'
+  | 'repaso'
   | 'trampa_dominio'
   | 'sin_clasificar';
+
+/**
+ * Metadatos reutilizables de alcance curricular (independientes de la materia y de la dificultad).
+ * Nunca debe inferirse automáticamente el alcance a partir de `NivelDificultad`.
+ */
+export const ALCANCES_CURRICULARES: Array<{
+  id: AlcanceCurricular;
+  label: string;
+  descripcion: string;
+}> = [
+  {
+    id: 'nuclear',
+    label: 'Nuclear',
+    descripcion: 'Contenido ordinario correspondiente al curso.',
+  },
+  {
+    id: 'ampliacion_controlada',
+    label: 'Ampliación controlada',
+    descripcion: 'Profundización compatible con el curso, sin presentarla como contenido ordinario exigible.',
+  },
+  {
+    id: 'puente',
+    label: 'Puente',
+    descripcion: 'Contenido que prepara para aprendizajes posteriores sin anticipar su enseñanza formal como contenido ordinario.',
+  },
+  {
+    id: 'repaso',
+    label: 'Repaso',
+    descripcion: 'Refuerzo de conocimientos previos consolidados en cursos anteriores.',
+  },
+  {
+    id: 'trampa_dominio',
+    label: 'Trampa de dominio',
+    descripcion: 'Caso intencionado fuera de dominio para detectar imposibilidad o error conceptual.',
+  },
+  {
+    id: 'sin_clasificar',
+    label: 'Sin clasificar',
+    descripcion: 'Registro sin asignación explícita de alcance curricular.',
+  },
+];
+
+export const ALCANCES_CURRICULARES_IDS: AlcanceCurricular[] = [
+  'nuclear',
+  'ampliacion_controlada',
+  'puente',
+  'repaso',
+  'trampa_dominio',
+  'sin_clasificar',
+];
 
 export type SeveridadCurricular = 'ok' | 'warning' | 'error' | 'not_verified';
 
@@ -271,6 +322,7 @@ export interface HallazgoAuditoria {
   idReferencia: string;
   mensaje: string;
   tipo?: TipoHallazgoAuditoria;
+  alcance?: AlcanceCurricular;
   reglaId?: string;
   curso?: CursoESO;
   campo?: CampoAuditado;
@@ -304,6 +356,9 @@ export interface ReporteAuditoria {
   erroresCurriculares?: number;
   advertenciasCurriculares?: number;
   noVerificadosCurriculares?: number;
+  /** Conteo de incidencias individuales (!== 'ok') por alcance y tipo. */
+  conteoPorAlcance?: Record<AlcanceCurricular, number>;
+  conteoPorTipo?: Record<TipoHallazgoAuditoria, number>;
   incidenciasCurriculares?: IncidenciaCurricular[];
   /** Observaciones sobre representaciones internas (*_sympy) separadas de incidencias curriculares. */
   observacionesTecnicasInternas?: ObservacionTecnicaInterna[];

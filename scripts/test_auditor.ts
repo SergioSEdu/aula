@@ -11,6 +11,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { obtenerBancoCompleto } from '../src/data/bankGenerator';
 import {
+  ALCANCES_CURRICULARES,
+  ALCANCES_CURRICULARES_IDS,
   CURSOS_IDS,
   NIVELES_DIFICULTAD,
   type EjercicioCombinado,
@@ -18,7 +20,7 @@ import {
   type ResumenCursoAuditoria,
 } from '../src/types/contract';
 import { auditarBancoCurricular, ejecutarAuditoriaAdversarial } from '../src/utils/auditor';
-import { maxSeveridad } from '../src/utils/curricularRules';
+import { maxSeveridad, obtenerReglasPorMateria } from '../src/utils/curricularRules';
 
 function pasoBase(override: Partial<PasoResolucion> = {}): PasoResolucion {
   return {
@@ -352,31 +354,87 @@ describe('Regresión sobre los 699 ejercicios reales y casos señalados', () => 
     // P6-D26: mención de exponente fraccionario/negativo en explicación
     assert.ok(byId('P6-D26').some((i) => i.reglaId === 'P6-EXP-NEG-FRAC' && i.severidad === 'warning'));
 
-    // P6-D17/D27: incógnita intuitiva '?' -> not_verified (no asumido como álgebra formal)
-    for (const id of ['P6-D17', 'P6-D27']) {
-      assert.ok(byId(id).some((i) => i.severidad === 'not_verified'), id);
-    }
+    // P6-D07: incógnita simbólica '?' por sí sola NO es infracción en 6.º Primaria
+    assert.equal(byId('P6-D07').length, 0, 'P6-D07 no debe penalizarse solo por usar ?');
+
+    // P6-D17: búsqueda inversa de cuadrados -> ampliación controlada (aviso didáctico)
+    assert.ok(
+      byId('P6-D17').some(
+        (i) =>
+          i.reglaId === 'P6-INCOGNITA-Y-PROCEDIMIENTOS' &&
+          i.tipo === 'aviso_didactico' &&
+          i.alcance === 'ampliacion_controlada'
+      ),
+      'P6-D17 debe clasificarse como ampliación controlada'
+    );
+
+    // P6-D27: división entre fracción -> puente hacia 2.º ESO (aviso didáctico)
+    assert.ok(
+      byId('P6-D27').some(
+        (i) =>
+          i.reglaId === 'P6-INCOGNITA-Y-PROCEDIMIENTOS' &&
+          i.tipo === 'aviso_didactico' &&
+          i.alcance === 'puente'
+      ),
+      'P6-D27 debe clasificarse como puente'
+    );
 
     // 3ESO-D21: racionalización de monomio -> warning + candidato Superior hacia 4eso_b
     assert.ok(byId('3ESO-D21').some((i) => i.candidatoSuperior && i.cursoReferenciaPropuesto === '4eso_b'));
 
-    // 3ESO-012/036/060: exponentes fraccionarios sin reducir
+    // 3ESO-012/036/060: exponentes fraccionarios sin reducir -> aviso didáctico, no barrera curricular
     for (const id of ['3ESO-012', '3ESO-036', '3ESO-060']) {
-      assert.ok(byId(id).some((i) => i.reglaId === '3ESO-EXP-FRAC-NOTACION' && i.severidad === 'warning'), id);
+      assert.ok(
+        byId(id).some(
+          (i) =>
+            i.reglaId === '3ESO-EXP-FRAC-NOTACION' &&
+            i.severidad === 'warning' &&
+            i.tipo === 'aviso_didactico'
+        ),
+        id
+      );
     }
 
     // 1ESO-D19: etiqueta (ℕ) con bases negativas
     assert.ok(byId('1ESO-D19').some((i) => i.campo === 'bloque' && i.severidad === 'warning'));
 
-    // 2ESO-D05/D12/D23: alcance de notación científica -> not_verified
+    // 2.º ESO: operaciones estándar de notación científica (§4.1 y §4.3) sin falsos positivos
     for (const id of ['2ESO-D05', '2ESO-D12', '2ESO-D23']) {
-      assert.ok(byId(id).some((i) => i.reglaId === '2ESO-NOTACION-CIENTIFICA-ALCANCE' && i.severidad === 'not_verified'), id);
+      assert.equal(byId(id).length, 0, `${id} no debe marcarse como not_verified`);
     }
 
-    // 4B-D18/D21/D23/D25/D26: techo curricular -> not_verified
-    for (const id of ['4B-D18', '4B-D21', '4B-D23', '4B-D25', '4B-D26']) {
-      assert.ok(byId(id).some((i) => i.reglaId === '4B-TECHO-CURRICULAR' && i.severidad === 'not_verified'), id);
+    // 4.º ESO B: definición directa (§6.2) y telescópica por conjugados (4B-D26) sin falsos positivos
+    for (const id of ['4B-012', '4B-028', '4B-044', '4B-060', '4B-076', '4B-092', '4B-D06', '4B-D26']) {
+      assert.equal(byId(id).length, 0, `${id} está respaldado por §6.2`);
     }
+    // Ampliación controlada vs puente en 4.º ESO B
+    assert.ok(
+      byId('4B-D21').some(
+        (i) =>
+          i.reglaId === '4B-TECHO-CURRICULAR' &&
+          i.tipo === 'aviso_didactico' &&
+          i.alcance === 'ampliacion_controlada'
+      ),
+      '4B-D21 debe clasificarse como ampliación controlada'
+    );
+    for (const id of ['4B-D18', '4B-D23', '4B-D25']) {
+      assert.ok(
+        byId(id).some(
+          (i) =>
+            i.reglaId === '4B-TECHO-CURRICULAR' &&
+            i.tipo === 'aviso_didactico' &&
+            i.alcance === 'puente' &&
+            i.cursoReferenciaPropuesto === '1bachillerato'
+        ),
+        `${id} debe clasificarse como puente hacia 1.º Bachillerato`
+      );
+    }
+
+    // Contraste documental exacto de reglas (17 reglas: 13 documentadas, 4 provisionales)
+    const reglas = obtenerReglasPorMateria();
+    assert.equal(reglas.length, 17);
+    assert.equal(reglas.filter((r) => r.fuenteEstado === 'documentada').length, 13);
+    assert.equal(reglas.filter((r) => r.fuenteEstado === 'provisional').length, 4);
   });
 });
 
@@ -396,12 +454,19 @@ describe('Fase 4C: separación visible/interna, falsos positivos y métricas', (
     }
   });
 
-  it('separa correctamente sqrt interno de ? visible en P6-D17', () => {
+  it('separa correctamente sqrt interno de búsqueda inversa visible en P6-D17', () => {
     const ej = bank.find((e) => e.id === 'P6-D17');
     assert.ok(ej);
     const inc = (rep.incidenciasCurriculares ?? []).filter((i) => i.idEjercicio === 'P6-D17');
     const obs = (rep.observacionesTecnicasInternas ?? []).filter((o) => o.idEjercicio === 'P6-D17');
-    assert.ok(inc.some((i) => i.severidad === 'not_verified'), 'P6-D17 conserva not_verified por ? visible');
+    assert.ok(
+      inc.some(
+        (i) =>
+          i.reglaId === 'P6-INCOGNITA-Y-PROCEDIMIENTOS' &&
+          i.tipo === 'aviso_didactico' &&
+          i.alcance === 'ampliacion_controlada'
+      )
+    );
     assert.ok(obs.some((o) => o.reglaId === 'P6-RAD-LOG-INCOGNITA' && o.campo === 'expresion_sympy'));
     assert.ok(!inc.some((i) => i.campo === 'expresion_sympy'));
   });
@@ -454,6 +519,12 @@ describe('Fase 4C: separación visible/interna, falsos positivos y métricas', (
     );
     assert.ok(typeof rep.reglasNoVerificadas === 'number');
     assert.equal(rep.fuenteCurricular, 'provisional');
+    assert.ok(rep.conteoPorAlcance);
+    assert.ok(rep.conteoPorTipo);
+    assert.equal(
+      ALCANCES_CURRICULARES_IDS.reduce((acc, k) => acc + (rep.conteoPorAlcance?.[k] ?? 0), 0),
+      rep.totalIncidenciasCurriculares
+    );
 
     const resumen = rep.resumenPorCurso;
     if (!resumen) {
@@ -543,5 +614,132 @@ describe('Fase 4C: separación visible/interna, falsos positivos y métricas', (
       teacherSrc.includes('Ejercicios por severidad máxima'),
       'TeacherPanel debe mostrar severidades máximas'
     );
+  });
+});
+
+describe('Fase 4D.2: modelo formal de alcance curricular y ajustes de reglas', () => {
+  const bank = obtenerBancoCompleto();
+
+  it('reconoce los 3 niveles formales (nuclear, ampliacion_controlada, puente) y conserva los auxiliares', () => {
+    assert.deepEqual(
+      ALCANCES_CURRICULARES.map((a) => a.id),
+      ['nuclear', 'ampliacion_controlada', 'puente', 'repaso', 'trampa_dominio', 'sin_clasificar']
+    );
+  });
+
+  it('mantiene la dificultad matemática independiente del alcance curricular', () => {
+    const avanzadoNuclear = ejercicioBase({
+      id: 'T-ADV-NUC',
+      curso: '3eso',
+      dificultad: 'avanzado',
+      alcance_curricular: 'nuclear',
+      expresion_texto: '2^(2/4) · 2^(4/4)',
+      expresion_latex: '2^{2/4} \\cdot 2^{4/4}',
+      expresion_sympy: '2**Rational(1,2) * 2',
+    });
+    const basicoPuente = ejercicioBase({
+      id: 'T-BAS-PUE',
+      curso: '4eso_b',
+      dificultad: 'basico',
+      alcance_curricular: 'puente',
+      bloque: 'Ecuación logarítmica',
+      expresion_texto: 'log_2(x - 1) + log_2(x + 1) = 3',
+      expresion_latex: '\\log_2(x - 1) + \\log_2(x + 1) = 3',
+      expresion_sympy: '3',
+    });
+    const inicialAmpliacion = ejercicioBase({
+      id: 'T-INI-AMP',
+      curso: 'primaria6',
+      dificultad: 'inicial',
+      alcance_curricular: 'ampliacion_controlada',
+      expresion_texto: '2 · (?² + 1) = 10',
+      expresion_latex: '2 \\cdot (?^2 + 1) = 10',
+      expresion_sympy: 'sqrt(4)',
+    });
+    const rep = auditarBancoCurricular([avanzadoNuclear, basicoPuente, inicialAmpliacion]);
+    assert.equal(rep.conteoPorAlcance?.nuclear, 1);
+    assert.equal(rep.conteoPorAlcance?.puente, 1);
+    assert.equal(rep.conteoPorAlcance?.ampliacion_controlada, 1);
+  });
+
+  it('no penaliza una incógnita simbólica simple en 6.º y sí detecta procedimientos avanzados', () => {
+    const simple = ejercicioBase({
+      id: 'T-P6-INC-OK',
+      curso: 'primaria6',
+      expresion_texto: '4 + ? = 9',
+      expresion_latex: '4 + ? = 9',
+      expresion_sympy: '9 - 4',
+    });
+    const conRadicalVisible = ejercicioBase({
+      id: 'T-P6-RAD-ERR',
+      curso: 'primaria6',
+      expresion_texto: '√9 + ? = 5',
+      expresion_latex: '\\sqrt{9} + ? = 5',
+      expresion_sympy: '5 - sqrt(9)',
+    });
+    const rep = auditarBancoCurricular([simple, conRadicalVisible]);
+    assert.equal(
+      (rep.incidenciasCurriculares ?? []).filter((i) => i.idEjercicio === 'T-P6-INC-OK').length,
+      0
+    );
+    assert.ok(
+      (rep.incidenciasCurriculares ?? []).some(
+        (i) => i.idEjercicio === 'T-P6-RAD-ERR' && i.severidad === 'error'
+      )
+    );
+  });
+
+  it('distingue barras incidentales de uso formal de valor absoluto en prosa de 6.º', () => {
+    const verbalEquiv = ejercicioBase({
+      id: 'T-P6-MAYOR-MENOR',
+      curso: 'primaria6',
+      pasos: [pasoBase({ por_que: 'Calcula mayor menos menor: |27 − 49| = 22.' })],
+    });
+    const incidental = ejercicioBase({
+      id: 'T-P6-INCIDENTAL',
+      curso: 'primaria6',
+      pasos: [pasoBase({ por_que: 'La diferencia es |27 − 49| = 22.' })],
+    });
+    const formal = ejercicioBase({
+      id: 'T-P6-FORMAL-VA',
+      curso: 'primaria6',
+      pasos: [pasoBase({ por_que: 'Aplicamos el valor absoluto del resultado.' })],
+    });
+    const rep = auditarBancoCurricular([verbalEquiv, incidental, formal]);
+    const inc = rep.incidenciasCurriculares ?? [];
+    assert.equal(inc.filter((i) => i.idEjercicio === 'T-P6-MAYOR-MENOR').length, 0);
+    assert.ok(inc.some((i) => i.idEjercicio === 'T-P6-INCIDENTAL' && i.tipo === 'aviso_didactico'));
+    assert.ok(
+      inc.some(
+        (i) =>
+          i.idEjercicio === 'T-P6-FORMAL-VA' &&
+          i.tipo === 'incidencia_curricular' &&
+          i.alcance === 'puente'
+      )
+    );
+  });
+
+  it('no marca como infracción operaciones de notación científica en 2.º ni asigna alcances masivamente al banco', () => {
+    const ops2 = [
+      ejercicioBase({
+        id: 'T-2E-NC-PROD',
+        curso: '2eso',
+        bloque: 'Notación científica: producto y cociente',
+        expresion_texto: '(4·10^3 · 2·10^(-1)) / (2·10^2)',
+        expresion_latex: '\\frac{4\\cdot10^3 \\cdot 2\\cdot10^{-1}}{2\\cdot10^2}',
+        expresion_sympy: '4',
+      }),
+      ejercicioBase({
+        id: 'T-2E-NC-RESTA',
+        curso: '2eso',
+        bloque: 'Notación científica: resta con ajuste de exponentes',
+        expresion_texto: '5·10^6 - 3·10^5',
+        expresion_latex: '5\\cdot10^6 - 3\\cdot10^5',
+        expresion_sympy: '4700000',
+      }),
+    ];
+    const rep = auditarBancoCurricular(ops2);
+    assert.equal(rep.totalIncidenciasCurriculares, 0);
+    assert.equal(bank.filter((e) => e.alcance_curricular !== undefined).length, 0);
   });
 });
