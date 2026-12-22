@@ -42,7 +42,7 @@ export function HeatmapPanel({
   const exportarResumenAnonimo = () => {
     descargarJSON('mi-progreso-anonimo.json', {
       tipo: 'resumen_sesion_anonimo',
-      privacidad: 'sin_datos_personales_ni_cookies',
+      privacidad: 'sin_registro_ni_datos_identificativos',
       exportado_en: new Date().toISOString(),
       porcentaje_acierto_global: porcentajeGlobal,
       recomendacion,
@@ -55,13 +55,13 @@ export function HeatmapPanel({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-6">
         <div>
           <p className="text-xs font-medium text-slate-500 mb-1">
-            Guardado únicamente en tu navegador · Sin cuentas ni datos personales
+            Tu progreso se guarda en este dispositivo
           </p>
           <h2 className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight">
             Mi progreso y mapa de calor
           </h2>
           <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-            Consulta en qué tipos de fallo necesitas reforzar según tus autoevaluaciones paso a paso. Puedes descargar una copia anónima o reiniciar cuando quieras.
+            Consulta en qué tipos de fallo necesitas reforzar según tus autoevaluaciones paso a paso. Puedes descargar una copia de tu resumen o reiniciar cuando quieras.
           </p>
         </div>
 

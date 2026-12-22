@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
-  Lock,
   Search,
   Shield,
 } from 'lucide-react';
@@ -371,9 +370,9 @@ export default function App() {
                   <div className="flex items-start gap-3">
                     <Shield className="w-4 h-4 mt-1 shrink-0 text-slate-900" />
                     <div>
-                      <div className="text-sm font-semibold text-slate-900">Privacidad desde el diseño</div>
+                      <div className="text-sm font-semibold text-slate-900">Sin registro de alumnado</div>
                       <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                        Sin cuentas, sin contraseñas de alumno, sin cookies y sin envío de datos personales a servidores externos.
+                        No hace falta crear cuentas ni introducir datos personales para practicar y consultar las explicaciones.
                       </p>
                     </div>
                   </div>
@@ -1134,31 +1133,39 @@ export default function App() {
               ← Volver a la portada
             </button>
             <h1 className="text-3xl font-bold tracking-tight text-slate-900">
-              Privacidad y uso responsable en el aula
+              Información para familias y uso en el aula
             </h1>
             <div className="bg-white border border-slate-200 rounded-xl p-6 md:p-8 space-y-5 text-sm text-slate-700 leading-relaxed">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 mb-1">
-                  Sin datos personales ni cuentas de alumnado
+                  Sin cuentas ni datos personales
                 </h2>
                 <p>
-                  Este portal no solicita nombre, correo electrónico, fecha de nacimiento ni ningún identificador personal. Tampoco usa cookies de seguimiento, publicidad ni analítica externa.
+                  El portal no pide nombre, correo electrónico, fecha de nacimiento ni ningún otro dato identificativo al alumnado. Tampoco incorpora publicidad ni herramientas propias de analítica o seguimiento.
                 </p>
               </div>
               <div>
                 <h2 className="text-base font-semibold text-slate-900 mb-1">
-                  Progreso guardado solo en tu dispositivo
+                  Progreso guardado en este dispositivo
                 </h2>
                 <p>
-                  Las marcas de autoevaluación de «Mi progreso» se almacenan únicamente en el propio navegador del alumno (<code className="font-mono text-xs">localStorage</code>). No salen a ningún servidor y pueden borrarse en cualquier momento con el botón «Reiniciar progreso».
+                  Las autoevaluaciones de «Mi progreso» se almacenan en el propio navegador (<code className="font-mono text-xs">localStorage</code>) para que cada alumno pueda ver en qué conviene reforzar. No se sincronizan con ningún servidor y pueden borrarse en cualquier momento con el botón «Reiniciar progreso».
                 </p>
               </div>
               <div>
                 <h2 className="text-base font-semibold text-slate-900 mb-1">
-                  Corrección externa con IA desactivada por defecto
+                  Trabajo en papel y corrección paso a paso
                 </h2>
                 <p>
-                  El portal funciona completamente sin enviar fotos, cuadernos ni ejercicios a servicios de inteligencia artificial.
+                  Las actividades están pensadas para resolverse en papel y contrastarse paso a paso en la pantalla. La web no solicita fotografías del cuaderno ni utiliza corrección automática mediante servicios externos de inteligencia artificial.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 mb-1">
+                  Alojamiento y tipografía
+                </h2>
+                <p>
+                  Este sitio se publica como página estática en GitHub Pages y carga sus tipografías desde Google Fonts. Como en cualquier web que utiliza estos servicios, el navegador realiza conexiones estándar para descargar la página y las fuentes tipográficas.
                 </p>
               </div>
             </div>
@@ -1176,11 +1183,8 @@ export default function App() {
 
       <footer className="border-t border-slate-200 bg-white mt-12">
         <div className="max-w-6xl mx-auto px-4 md:px-8 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500">
-          <div className="flex items-center gap-2">
-            <Lock className="w-3.5 h-3.5 text-slate-400" />
-            <span>
-              Sergio S. Edu · Sergio Somalo · Portal educativo sin cookies ni registro de alumnado.
-            </span>
+          <div className="text-slate-500">
+            Sergio S. Edu · Sergio Somalo · Recursos educativos sin registro de alumnado.
           </div>
           <div className="flex items-center gap-5">
             <button

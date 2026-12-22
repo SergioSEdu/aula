@@ -11,7 +11,7 @@
 - **Estética editorial calmada de aula:** lienzo neutro frío muy suave (`#F6F8FB`), superficies blancas puras (`#FFFFFF`) con **una sola elevación plana** (borde fino de `1px`, sin sombras dramáticas ni tarjetas anidadas en cascada).
 - **Sobriedad y foco:** sin gradientes llamativos, sin puntos parpadeantes decorativos, sin barras laterales gruesas de acento (`border-l-4`) y sin ruido técnico en la interfaz del alumnado.
 - **Doble codificación semántica:** ningún estado ni nivel de jerarquía depende solo del color; siempre se acompaña de texto explícito, orden numérico o icono (`✓`, `✗`, `1.º–4.º`).
-- **Privacidad visible en el diseño:** la interfaz no incorpora paneles de analítica invasiva, registro de alumnos ni controles de envío externo activos.
+- **Interfaz serena sin avisos técnicos redundantes:** no incluye analítica propia, registro de alumnos, controles bloqueados sin función ni advertencias defensivas repetidas; la información práctica para familias se centraliza en la sección *Privacidad*.
 
 ---
 
@@ -110,7 +110,7 @@ Las fuentes se cargan desde Google Fonts en `index.html` y se declaran en `src/i
 ### 4.3. Pie de página (`<footer>`)
 - Contenedor: `border-t border-slate-200 bg-white mt-12`.
 - Interior: `max-w-6xl mx-auto px-4 md:px-8 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500`.
-- Izquierda: icono `Lock` (`w-3.5 h-3.5 text-slate-400`) + aviso de privacidad.
+- Izquierda: texto breve de marca y uso sin registro (`Sergio S. Edu · Sergio Somalo · Recursos educativos sin registro de alumnado.`).
 - Derecha: enlaces discretos (`Privacidad`, `Acceso docente`) con `hover:text-slate-900`. **Las herramientas internas docentes nunca aparecen en la barra superior pública.**
 
 ---
@@ -136,7 +136,7 @@ Las fuentes se cargan desde Google Fonts en `index.html` y se declaran en `src/i
 - **Terciario / enlace textual:** `text-sm font-semibold text-slate-900 hover:text-slate-600` (con flecha `ArrowRight`) o `text-xs underline underline-offset-4`.
 - **Control segmentado (curso / modo de hub / filtro de hallazgos):** contenedor `inline-flex items-center gap-1 p-1 bg-slate-200/80 rounded-lg` (o `bg-slate-100 rounded-md`); activo `bg-white text-slate-900 shadow-sm`, inactivo `text-slate-600 hover:text-slate-900`.
 - **Acción destructiva / confirmación:** `bg-red-700 hover:bg-red-800 text-white` (confirmación en línea, nunca `window.confirm` ni `window.alert`).
-- **Deshabilitado:** `disabled:opacity-40 disabled:cursor-not-allowed` (en el botón de IA bloqueada: `bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed aria-disabled="true"`).
+- **Deshabilitado:** `disabled:opacity-40 disabled:cursor-not-allowed`. No deben mostrarse botones deshabilitados permanentes de funciones futuras no operativas.
 
 ### 5.4. Inputs y selects
 - Campo de texto / búsqueda: `text-xs` o `text-sm`, `bg-white` o `bg-slate-50`, `border border-slate-300 rounded-md`, foco `focus:outline-none focus:ring-2 focus:ring-slate-900`.
@@ -177,8 +177,8 @@ Las fuentes se cargan desde Google Fonts en `index.html` y se declaran en `src/i
 - **Librería única de iconos:** `lucide-react` (sin emojis decorativos en etiquetas de UI).
 - **Tamaños reales utilizados:** `w-3 h-3` (micro-estados ✓/✗ en pestañas de paso), `w-3.5 h-3.5` (botones compactos, búsqueda, pie de página), `w-4 h-4` (flechas, chevrón, iconos de lista, alertas), `w-5 h-5` (títulos de panel docente/login).
 - **Inventario actual de iconos:**
-  - `App.tsx`: `ArrowRight`, `BookOpen`, `ChevronDown`, `ChevronUp`, `Layers`, `Lock`, `Search`, `Shield`.
-  - `StepPlayer.tsx`: `AlertTriangle`, `ArrowLeft`, `ArrowRight`, `Check`, `GitBranch`, `Lock`, `RotateCcw`, `X`.
+  - `App.tsx`: `ArrowRight`, `BookOpen`, `ChevronDown`, `ChevronUp`, `Layers`, `Search`, `Shield`.
+  - `StepPlayer.tsx`: `AlertTriangle`, `ArrowLeft`, `ArrowRight`, `Check`, `GitBranch`, `RotateCcw`, `X`.
   - `HeatmapPanel.tsx`: `Download`, `RotateCcw`.
   - `TeacherPanel.tsx`: `AlertTriangle`, `CheckCircle2`, `Copy`, `Check`, `Download`, `FileCode2`, `Lock`, `LogOut`, `ShieldCheck`, `XCircle`.
 - **Gráficos / contenido visual:** el protagonismo visual recae en la tipografía, la codificación cromática de jerarquía y el renderizado tipográfico **KaTeX** (no se usan imágenes de stock ni ilustraciones externas). Si se añaden imágenes propias en el futuro, deben colocarse en `src/assets/images/` (preservado en producción por `copy-unbundled-src-assets` en `vite.config.ts`) y contar con texto `alt` descriptivo.
@@ -219,8 +219,8 @@ Breakpoints nativos de Tailwind (`sm: 640px`, `md: 768px`, `lg: 1024px`):
 | Componente | Ruta | Función |
 | :--- | :--- | :--- |
 | `MathDisplay` | `src/components/MathDisplay.tsx` | Renderizado KaTeX (`strict: false`, `trust: false`, `output: 'html'`) con fallback automático a texto/Unicode en `.math-fallback`. |
-| `StepPlayer` | `src/components/StepPlayer.tsx` | Reproductor paso a paso reutilizable: enunciado, control de dominio, trampa, navegación directa por paso, *Por qué / Por qué no*, camino alternativo, autoevaluación, selector de error y bloque de IA desactivado. |
-| `HeatmapPanel` | `src/components/HeatmapPanel.tsx` | Vista *Mi progreso*: KPIs, recomendación automática, matriz de calor por categoría × curso y descarga/reinicio anónimo en `localStorage`. |
+| `StepPlayer` | `src/components/StepPlayer.tsx` | Reproductor paso a paso reutilizable: enunciado, control de dominio, trampa, navegación directa por paso, *Por qué / Por qué no*, camino alternativo, autoevaluación y selector de error. |
+| `HeatmapPanel` | `src/components/HeatmapPanel.tsx` | Vista *Mi progreso*: KPIs, recomendación automática, matriz de calor por categoría × curso y descarga/reinicio del progreso guardado en `localStorage`. |
 | `TeacherPanel` | `src/components/TeacherPanel.tsx` | Área interna docente protegida con hash SHA-256 con sal (barrera organizativa en sitio estático), auditoría automática y exportación JSON/Python. |
 
 ### Criterios obligatorios al crear nuevas páginas, asignaturas o componentes
@@ -231,6 +231,7 @@ Breakpoints nativos de Tailwind (`sm: 640px`, `md: 768px`, `lg: 1024px`):
 5. **Conservar el fallback sin conexión** en toda fórmula nueva mediante `MathDisplay` (`latex` + `fallback`).
 6. **Sin diálogos nativos:** nunca usar `window.alert`, `window.confirm` ni `window.open`; emplear confirmaciones en línea como en *Reiniciar progreso*.
 7. **Respetar la base `/aula/`** de `vite.config.ts` y evitar URLs absolutas fijas en código de componentes.
+8. **Evitar avisos técnicos y controles sin función:** no repetir advertencias sobre privacidad, RGPD o servicios desactivados en pantallas de estudio; explicar con sencillez y exactitud el funcionamiento real en la vista *Privacidad*.
 
 ---
 
@@ -243,7 +244,7 @@ Breakpoints nativos de Tailwind (`sm: 640px`, `md: 768px`, `lg: 1024px`):
   - `role="group"` y `aria-label` en selector de curso del laboratorio.
   - `aria-label` en botones de solo icono (*Ejercicio anterior*, *Ejercicio siguiente*, *Volver al inicio*) y en `MathDisplay`.
   - `aria-hidden="true"` en separadores tipográficos decorativos (`·`, `/`).
-  - `aria-disabled="true"` en controles bloqueados (corrección con IA).
+  - `aria-disabled="true"` cuando proceda en controles temporalmente no disponibles.
 - **Foco visible:** `focus:outline-none focus:ring-2 focus:ring-slate-900` en campos de búsqueda, formularios y selectores.
 - **Movimiento reducido:** cubierto globalmente por `@media (prefers-reduced-motion: reduce)`.
 - **Legibilidad matemática:** toda fórmula dispone de `overflow-x-auto max-w-full` en pantallas estrechas para evitar recortes o desbordamiento horizontal de la página.

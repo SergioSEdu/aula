@@ -13,14 +13,14 @@ export const ASIGNATURAS_PORTAL: AsignaturaPortal[] = [
     id: 'matematicas',
     nombre: 'Matemáticas',
     estado: 'activa',
-    descripcion: 'Recorrido por curso (6.º→1.º a 4.º ESO A/B) o por temática. Explicaciones paso a paso, trampas habituales y seguimiento local de tu progreso.',
+    descripcion: 'Recorrido por curso (6.º→1.º a 4.º ESO A/B) o por temática. Explicaciones paso a paso, trampas habituales y seguimiento de tu progreso en el dispositivo.',
     etapa: '1.º – 4.º ESO · LOMLOE',
   },
   {
     id: 'informatica',
     nombre: 'Informática',
     estado: 'proximamente',
-    descripcion: 'Sistemas operativos, redes, seguridad digital y alfabetización técnica sin rastreo ni cuentas externas.',
+    descripcion: 'Sistemas operativos, redes, seguridad digital y alfabetización técnica.',
     etapa: 'En preparación',
   },
   {

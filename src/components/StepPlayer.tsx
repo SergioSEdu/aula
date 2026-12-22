@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Check,
   GitBranch,
-  Lock,
   RotateCcw,
   X,
 } from 'lucide-react';
@@ -259,7 +258,7 @@ export function StepPlayer({
               Antes de revelar el paso 1, resuélvelo en papel respetando la leyenda de colores.
             </p>
             <p>
-              Cuando estés listo, pulsa <strong>Siguiente</strong> para contrastar tu primer movimiento, leer el <em>por qué</em> y el <em>por qué no</em>, y registrar tu autoevaluación en el mapa de calor anónimo local.
+              Cuando estés listo, pulsa <strong>Siguiente</strong> para contrastar tu primer movimiento, leer el <em>por qué</em> y el <em>por qué no</em>, y registrar tu autoevaluación en tu progreso.
             </p>
             {ejercicio.puente_espiral && (
               <p className="text-xs text-slate-500">
@@ -419,29 +418,6 @@ export function StepPlayer({
             </div>
           </div>
         )}
-
-        {/* Bloque de corrección con IA: visible pero DESACTIVADO por defecto */}
-        <div className="mt-4 pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-          <div className="flex items-start gap-2">
-            <Lock className="w-4 h-4 mt-0.5 shrink-0 text-slate-400" />
-            <div>
-              <span className="font-semibold text-slate-700">
-                Corrección externa con IA desactivada por defecto.{' '}
-              </span>
-              <span>
-                En cumplimiento RGPD educativo, este portal funciona 100 % en local y no envía ejercicios ni datos de alumnos a ningún servidor externo.
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled
-            aria-disabled="true"
-            className="px-3 py-1.5 text-xs font-medium text-slate-400 bg-slate-100 border border-slate-200 rounded-md cursor-not-allowed whitespace-nowrap shrink-0"
-          >
-            Analizar foto (desactivado)
-          </button>
-        </div>
       </div>
     </div>
   );
