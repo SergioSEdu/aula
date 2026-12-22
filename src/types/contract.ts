@@ -25,7 +25,8 @@ export type NivelDificultad =
   | 'basico'
   | 'intermedio'
   | 'avanzado'
-  | 'experto';
+  | 'experto'
+  | 'superior';
 
 export type ModalidadActividad =
   | 'aplicacion_directa'
@@ -51,7 +52,93 @@ export const NIVELES_DIFICULTAD: Array<{
   { id: 'intermedio', label: 'Intermedio', descripcion: 'Varios pasos y combinación de procedimientos.' },
   { id: 'avanzado', label: 'Avanzado', descripcion: 'Selección de estrategias y relación entre conceptos.' },
   { id: 'experto', label: 'Experto', descripcion: 'Razonamiento complejo, justificación, inversa y transferencia.' },
+  {
+    id: 'superior',
+    label: 'Superior',
+    descripcion: 'Ampliación voluntaria con contenidos o procedimientos posteriores al currículo ordinario del curso.',
+  },
 ];
+
+export type AlcanceCurricular =
+  | 'nuclear'
+  | 'repaso'
+  | 'ampliacion_controlada'
+  | 'trampa_dominio'
+  | 'sin_clasificar';
+
+export type SeveridadCurricular = 'ok' | 'warning' | 'error' | 'not_verified';
+
+export type CampoAuditado =
+  | 'expresion_texto'
+  | 'expresion_latex'
+  | 'expresion_sympy'
+  | 'solucion_texto'
+  | 'solucion_latex'
+  | 'solucion_sympy'
+  | 'pasos'
+  | 'contexto'
+  | 'pista'
+  | 'reflexion_final'
+  | 'trampa_habitual'
+  | 'bloque'
+  | 'control_dominio'
+  | 'es_trampa'
+  | 'estructura';
+
+export type TipoHallazgoAuditoria =
+  | 'error_matematico'
+  | 'incidencia_curricular'
+  | 'aviso_didactico'
+  | 'falta_informacion'
+  | 'error_estructural';
+
+export interface IncidenciaCurricular {
+  idEjercicio: string;
+  curso: CursoESO;
+  campo: CampoAuditado;
+  reglaId: string;
+  evidencia: string;
+  descripcion: string;
+  severidad: SeveridadCurricular;
+  tipo: TipoHallazgoAuditoria;
+  justificacion: string;
+  recomendacion: string;
+  alcance: AlcanceCurricular;
+  fuenteEstado: 'provisional' | 'documentada';
+  cursoReferenciaPropuesto?: CursoESO | '1bachillerato';
+  candidatoSuperior?: boolean;
+}
+
+export interface CandidatoSuperior {
+  idEjercicio: string;
+  cursoOrigen: CursoESO;
+  cursoReferenciaPropuesto?: CursoESO | '1bachillerato';
+  dificultadActual: NivelDificultad;
+  alcanceDetectado: AlcanceCurricular;
+  severidadMaxima: SeveridadCurricular;
+  reglasActivadas: string[];
+  motivo: string;
+  estado: 'propuesta_revision';
+}
+
+export interface ResumenCursoAuditoria {
+  curso: CursoESO;
+  total: number;
+  ok: number;
+  warning: number;
+  error: number;
+  not_verified: number;
+  trampasDominio: number;
+  candidatosSuperior: number;
+}
+
+export interface ConfigAuditorCurricular {
+  materia?: string;
+  /** Permite sobrescribir el estado de verificación del documento curricular de referencia. */
+  fuenteDocumentada?: boolean;
+  /** Incluye ejercicios con severidad 'ok' en las incidencias (por defecto solo incidencias != 'ok'). */
+  incluirOk?: boolean;
+}
 
 export const MODALIDADES_ACTIVIDAD: Array<{
   id: ModalidadActividad;
@@ -123,6 +210,10 @@ export interface EjercicioCombinado {
   origen: 'curado' | 'generado';
   semilla: number;
   puente_espiral?: string;
+  /** Campos opcionales de trazabilidad curricular (no rellenar con suposiciones automáticas). */
+  alcance_curricular?: AlcanceCurricular;
+  curso_origen?: string;
+  curso_referencia?: string;
 }
 
 export interface BancoExportadoJSON {
@@ -159,10 +250,14 @@ export interface SesionMapaCalor {
 }
 
 export interface HallazgoAuditoria {
-  severidad: 'ok' | 'aviso' | 'error';
+  severidad: 'ok' | 'aviso' | 'error' | 'not_verified';
   ambito: 'estructura' | 'matematica' | 'dominio' | 'barreras_lomloe' | 'privacidad' | 'rutas';
   idReferencia: string;
   mensaje: string;
+  tipo?: TipoHallazgoAuditoria;
+  reglaId?: string;
+  curso?: CursoESO;
+  campo?: CampoAuditado;
 }
 
 export interface ReporteAuditoria {
@@ -177,6 +272,16 @@ export interface ReporteAuditoria {
   avisos: number;
   hallazgos: HallazgoAuditoria[];
   estado: 'APROBADO' | 'APROBADO CON LIMITACIONES' | 'PENDIENTE DE VALIDACIÓN';
+  /** Extensiones aditivas del auditor curricular (Fase 4B). */
+  materia?: string;
+  fuenteCurricular?: 'provisional' | 'documentada';
+  severidadCurricularGlobal?: SeveridadCurricular;
+  erroresCurriculares?: number;
+  advertenciasCurriculares?: number;
+  noVerificadosCurriculares?: number;
+  incidenciasCurriculares?: IncidenciaCurricular[];
+  candidatosSuperior?: CandidatoSuperior[];
+  resumenPorCurso?: Record<CursoESO, ResumenCursoAuditoria>;
 }
 
 export const CATEGORIAS_ERROR: Array<{

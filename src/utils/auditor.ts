@@ -1,20 +1,66 @@
 import { obtenerBancoCompleto, verificarReduccionExacta } from '../data/bankGenerator';
 import { ExactFrac } from '../math/exactEngine';
 import {
+  CURSOS_IDS,
   MODALIDADES_ACTIVIDAD,
   NIVELES_DIFICULTAD,
+  type CandidatoSuperior,
+  type ConfigAuditorCurricular,
+  type CursoESO,
+  type EjercicioCombinado,
   type HallazgoAuditoria,
+  type IncidenciaCurricular,
   type ReporteAuditoria,
+  type ResumenCursoAuditoria,
+  type SeveridadCurricular,
 } from '../types/contract';
+import {
+  MATERIA_POR_DEFECTO,
+  extraerFragmentos,
+  inferirAlcanceEvaluacion,
+  maxSeveridad,
+  obtenerReglasPorMateria,
+} from './curricularRules';
+
+function crearResumenCursoVacio(curso: CursoESO): ResumenCursoAuditoria {
+  return {
+    curso,
+    total: 0,
+    ok: 0,
+    warning: 0,
+    error: 0,
+    not_verified: 0,
+    trampasDominio: 0,
+    candidatosSuperior: 0,
+  };
+}
+
+function mapearSeveridadHallazgo(s: SeveridadCurricular): HallazgoAuditoria['severidad'] {
+  if (s === 'warning') return 'aviso';
+  return s;
+}
 
 /**
- * Auditoría interna exclusiva del área docente.
- * Verifica IDs, estructura de pasos, irreducibilidad BigInt/MCD,
- * barreras curriculares LOMLOE y casos límite de dominio.
+ * Función pura y reusable del auditor curricular y estructural de AULA (Fase 4B).
+ * No muta los ejercicios recibidos ni depende del almacenamiento o del navegador.
  */
-export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
-  const banco = obtenerBancoCompleto();
+export function auditarBancoCurricular(
+  ejercicios: EjercicioCombinado[],
+  config: ConfigAuditorCurricular = {}
+): ReporteAuditoria {
+  const materia = config.materia ?? MATERIA_POR_DEFECTO;
+  const fuenteCurricular: 'provisional' | 'documentada' = config.fuenteDocumentada
+    ? 'documentada'
+    : 'provisional';
+  const reglas = obtenerReglasPorMateria(materia);
+
   const hallazgos: HallazgoAuditoria[] = [];
+  const incidenciasCurriculares: IncidenciaCurricular[] = [];
+  const candidatosSuperior: CandidatoSuperior[] = [];
+
+  const resumenPorCurso = Object.fromEntries(
+    CURSOS_IDS.map((c) => [c, crearResumenCursoVacio(c)])
+  ) as Record<CursoESO, ResumenCursoAuditoria>;
 
   const vistos = new Map<string, number>();
   const colisionesIds: string[] = [];
@@ -22,16 +68,25 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
   let fallosRacionales = 0;
   let fallosPasos = 0;
   let casosDominioDetectados = 0;
+  let erroresCurriculares = 0;
+  let advertenciasCurriculares = 0;
+  let noVerificadosCurriculares = 0;
+  let severidadCurricularGlobal: SeveridadCurricular = 'ok';
   let avisos = 0;
 
-  for (const ej of banco) {
+  for (const ej of ejercicios) {
+    let tieneErrorMatematicoOEstructural = false;
     const prev = vistos.get(ej.id) ?? 0;
     if (prev > 0) {
       colisionesIds.push(ej.id);
       erroresEstructurales++;
+      tieneErrorMatematicoOEstructural = true;
       hallazgos.push({
         severidad: 'error',
         ambito: 'estructura',
+        tipo: 'error_estructural',
+        curso: ej.curso,
+        campo: 'estructura',
         idReferencia: ej.id,
         mensaje: `Colisión de ID duplicado: ${ej.id}.`,
       });
@@ -49,9 +104,13 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
       !ej.solucion_texto
     ) {
       erroresEstructurales++;
+      tieneErrorMatematicoOEstructural = true;
       hallazgos.push({
         severidad: 'error',
         ambito: 'estructura',
+        tipo: 'error_estructural',
+        curso: ej.curso,
+        campo: 'estructura',
         idReferencia: ej.id || '(sin-id)',
         mensaje: 'Falta algún campo obligatorio del contrato JSON.',
       });
@@ -60,69 +119,147 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
     if (ej.pasos_latex.length !== ej.pasos.length) {
       erroresEstructurales++;
       fallosPasos++;
+      tieneErrorMatematicoOEstructural = true;
       hallazgos.push({
         severidad: 'error',
         ambito: 'estructura',
+        tipo: 'error_estructural',
+        curso: ej.curso,
+        campo: 'pasos',
         idReferencia: ej.id,
         mensaje: 'Desfase entre pasos_latex[] y pasos[].',
       });
     }
 
-    // Validación de secuencia de pasos
     ej.pasos.forEach((p, idx) => {
       if (p.orden !== idx + 1 || !p.por_que || !p.por_que_no) {
         fallosPasos++;
+        tieneErrorMatematicoOEstructural = true;
         hallazgos.push({
           severidad: 'error',
           ambito: 'estructura',
+          tipo: 'error_estructural',
+          curso: ej.curso,
+          campo: 'pasos',
           idReferencia: `${ej.id} · Paso ${p.orden}`,
           mensaje: 'Numeración de paso o explicación didáctica incompleta.',
         });
       }
     });
 
-    // Barreras curriculares LOMLOE (RD 157/2022 y RD 217/2022)
-    if (ej.curso === 'primaria6' && /\[|\]|\^-/.test(ej.expresion_texto)) {
-      erroresEstructurales++;
-      hallazgos.push({
-        severidad: 'error',
-        ambito: 'barreras_lomloe',
-        idReferencia: ej.id,
-        mensaje: '6.º Primaria no debe incluir corchetes ni exponentes negativos.',
-      });
-    }
-    if (ej.curso === '1eso' && /\^-/.test(ej.expresion_texto)) {
-      erroresEstructurales++;
-      hallazgos.push({
-        severidad: 'error',
-        ambito: 'barreras_lomloe',
-        idReferencia: ej.id,
-        mensaje: '1.º ESO no debe incluir exponentes negativos.',
-      });
-    }
-    if ((ej.curso === '3eso' || ej.curso === '4eso_a') && /log/i.test(ej.expresion_texto)) {
-      erroresEstructurales++;
-      hallazgos.push({
-        severidad: 'error',
-        ambito: 'barreras_lomloe',
-        idReferencia: ej.id,
-        mensaje: `${ej.curso} no debe incluir logaritmos.`,
-      });
-    }
-
     if (ej.valor_q_exacto && !verificarReduccionExacta(ej)) {
       fallosRacionales++;
+      tieneErrorMatematicoOEstructural = true;
       hallazgos.push({
         severidad: 'error',
         ambito: 'matematica',
+        tipo: 'error_matematico',
+        curso: ej.curso,
+        campo: 'solucion_texto',
         idReferencia: ej.id,
         mensaje: `Fracción no irreducible: ${ej.valor_q_exacto.num}/${ej.valor_q_exacto.den}.`,
       });
     }
 
-    if (ej.control_dominio && ej.control_dominio.tipo !== 'valido') {
+    const esTrampaDominio = Boolean(
+      ej.control_dominio && ej.control_dominio.tipo !== 'valido'
+    );
+    if (esTrampaDominio) {
       casosDominioDetectados++;
     }
+
+    // Evaluación curricular sobre todos los campos relevantes
+    const fragmentos = extraerFragmentos(ej);
+    const ctx = {
+      ejercicio: ej,
+      fragmentos,
+      matematicos: fragmentos.filter((f) => f.tipo === 'matematico'),
+      prosa: fragmentos.filter((f) => f.tipo === 'prosa'),
+      alcanceInferido: inferirAlcanceEvaluacion(ej),
+      esTrampaDominio,
+      fuenteEstadoDefecto: fuenteCurricular,
+    };
+
+    const reglasCurso = reglas.filter((r) => r.cursos.includes(ej.curso));
+    const hallazgosEj: IncidenciaCurricular[] = [];
+    for (const regla of reglasCurso) {
+      hallazgosEj.push(...regla.evaluar(ctx));
+    }
+
+    let sevEj: SeveridadCurricular = 'ok';
+    for (const inc of hallazgosEj) {
+      sevEj = maxSeveridad(sevEj, inc.severidad);
+      severidadCurricularGlobal = maxSeveridad(severidadCurricularGlobal, inc.severidad);
+      incidenciasCurriculares.push(inc);
+
+      if (inc.severidad === 'error') erroresCurriculares++;
+      else if (inc.severidad === 'warning') {
+        advertenciasCurriculares++;
+        avisos++;
+      } else if (inc.severidad === 'not_verified') {
+        noVerificadosCurriculares++;
+      }
+
+      hallazgos.push({
+        severidad: mapearSeveridadHallazgo(inc.severidad),
+        ambito: inc.alcance === 'trampa_dominio' ? 'dominio' : 'barreras_lomloe',
+        tipo: inc.tipo,
+        reglaId: inc.reglaId,
+        curso: inc.curso,
+        campo: inc.campo,
+        idReferencia: `${inc.idEjercicio} (${inc.reglaId})`,
+        mensaje: `${inc.descripcion} — ${inc.evidencia}`,
+      });
+    }
+
+    if (config.incluirOk && hallazgosEj.length === 0) {
+      incidenciasCurriculares.push({
+        idEjercicio: ej.id,
+        curso: ej.curso,
+        campo: 'estructura',
+        reglaId: 'CURRICULO-OK',
+        evidencia: ej.expresion_texto,
+        descripcion: 'Sin incidencias detectadas por las reglas curriculares activas.',
+        severidad: 'ok',
+        tipo: 'incidencia_curricular',
+        justificacion: 'Todos los campos inspeccionados respetan las reglas activas del curso.',
+        recomendacion: 'Mantener en el banco del curso.',
+        alcance: ctx.alcanceInferido,
+        fuenteEstado: fuenteCurricular,
+      });
+    }
+
+    const resCurso = resumenPorCurso[ej.curso] ?? crearResumenCursoVacio(ej.curso);
+    resCurso.total++;
+    resCurso[sevEj]++;
+    if (esTrampaDominio) resCurso.trampasDominio++;
+
+    // Propuesta de candidatura a nivel SUPERIOR solo si es matemáticamente limpio
+    const sugeridas = hallazgosEj.filter((h) => h.candidatoSuperior);
+    if (!tieneErrorMatematicoOEstructural && sugeridas.length > 0) {
+      resCurso.candidatosSuperior++;
+      const refPropuesta = sugeridas.find((s) => s.cursoReferenciaPropuesto)?.cursoReferenciaPropuesto;
+      const maxSev = sugeridas.reduce<SeveridadCurricular>(
+        (acc, s) => maxSeveridad(acc, s.severidad),
+        'ok'
+      );
+      candidatosSuperior.push({
+        idEjercicio: ej.id,
+        cursoOrigen: ej.curso,
+        cursoReferenciaPropuesto: refPropuesta,
+        dificultadActual: ej.dificultad,
+        alcanceDetectado:
+          sugeridas.some((s) => s.alcance === 'trampa_dominio')
+            ? 'trampa_dominio'
+            : ctx.alcanceInferido,
+        severidadMaxima: maxSev,
+        reglasActivadas: Array.from(new Set(sugeridas.map((s) => s.reglaId))),
+        motivo: sugeridas[0].descripcion,
+        estado: 'propuesta_revision',
+      });
+    }
+
+    resumenPorCurso[ej.curso] = resCurso;
   }
 
   // Pruebas unitarias exactas con BigInt
@@ -144,7 +281,11 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
     },
     {
       label: '2.º ESO Avanzado (2⁻²·3³ / 6²) : (3/2)⁻¹ = 9/32',
-      ok: ExactFrac.of(1, 4).mul(ExactFrac.of(27, 1)).div(ExactFrac.of(36, 1)).div(ExactFrac.of(2, 3)).equals(ExactFrac.of(9, 32)),
+      ok: ExactFrac.of(1, 4)
+        .mul(ExactFrac.of(27, 1))
+        .div(ExactFrac.of(36, 1))
+        .div(ExactFrac.of(2, 3))
+        .equals(ExactFrac.of(9, 32)),
       detalle: 'Verificado exactamente en BigInt sin coma flotante.',
     },
     {
@@ -178,11 +319,13 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
     hallazgos.push({
       severidad: t.ok ? 'ok' : 'error',
       ambito: 'matematica',
+      tipo: t.ok ? undefined : 'error_matematico',
       idReferencia: t.label,
       mensaje: t.detalle,
     });
   }
 
+  // Cobertura de niveles (sin penalizar que 'superior' aún tenga 0 asignados)
   const nivelesCubiertos = new Map<string, number>();
   const modalidadesCubiertas = new Map<string, number>();
   let conContexto = 0;
@@ -191,7 +334,7 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
   let conAlternativo = 0;
   let totalPasos = 0;
 
-  for (const ej of banco) {
+  for (const ej of ejercicios) {
     nivelesCubiertos.set(ej.dificultad, (nivelesCubiertos.get(ej.dificultad) ?? 0) + 1);
     if (ej.modalidad) {
       modalidadesCubiertas.set(ej.modalidad, (modalidadesCubiertas.get(ej.modalidad) ?? 0) + 1);
@@ -203,35 +346,49 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
     totalPasos += ej.pasos.length;
   }
 
-  const resumenNiveles = NIVELES_DIFICULTAD.map(
-    (n) => `${n.label}: ${nivelesCubiertos.get(n.id) ?? 0}`
+  const nivelesOrdinarios = NIVELES_DIFICULTAD.filter((n) => n.id !== 'superior');
+  const resumenNiveles = NIVELES_DIFICULTAD.map((n) =>
+    n.id === 'superior'
+      ? `${n.label}: ${nivelesCubiertos.get(n.id) ?? 0} (candidatos: ${candidatosSuperior.length})`
+      : `${n.label}: ${nivelesCubiertos.get(n.id) ?? 0}`
   ).join(' · ');
 
   hallazgos.push({
-    severidad: NIVELES_DIFICULTAD.every((n) => (nivelesCubiertos.get(n.id) ?? 0) > 0) ? 'ok' : 'aviso',
+    severidad: nivelesOrdinarios.every((n) => (nivelesCubiertos.get(n.id) ?? 0) > 0)
+      ? 'ok'
+      : 'aviso',
     ambito: 'estructura',
-    idReferencia: 'Cobertura de 5 niveles',
+    idReferencia: 'Cobertura de niveles',
     mensaje: resumenNiveles,
   });
 
   hallazgos.push({
-    severidad:
-      MODALIDADES_ACTIVIDAD.every((m) => (modalidadesCubiertas.get(m.id) ?? 0) > 0)
-        ? 'ok'
-        : 'aviso',
+    severidad: MODALIDADES_ACTIVIDAD.every((m) => (modalidadesCubiertas.get(m.id) ?? 0) > 0)
+      ? 'ok'
+      : 'aviso',
     ambito: 'estructura',
     idReferencia: `Modalidades (${modalidadesCubiertas.size}/${MODALIDADES_ACTIVIDAD.length})`,
-    mensaje: `Contexto: ${conContexto} · Pista: ${conPista} · Reflexión final: ${conReflexion} · Camino alternativo: ${conAlternativo} · Media de pasos: ${(totalPasos / Math.max(1, banco.length)).toFixed(2)}.`,
+    mensaje: `Contexto: ${conContexto} · Pista: ${conPista} · Reflexión final: ${conReflexion} · Camino alternativo: ${conAlternativo} · Media de pasos: ${(totalPasos / Math.max(1, ejercicios.length)).toFixed(2)}.`,
   });
 
+  // Resumen curricular honesto (jamás emite 'ok' fijo cuando hay incidencias)
   hallazgos.push({
-    severidad: 'ok',
+    severidad: mapearSeveridadHallazgo(severidadCurricularGlobal),
     ambito: 'barreras_lomloe',
-    idReferencia: 'Barreras RD 157/2022 y RD 217/2022',
+    tipo:
+      severidadCurricularGlobal === 'error'
+        ? 'incidencia_curricular'
+        : severidadCurricularGlobal === 'warning'
+        ? 'aviso_didactico'
+        : severidadCurricularGlobal === 'not_verified'
+        ? 'falta_informacion'
+        : undefined,
+    idReferencia: 'Resumen de barreras curriculares',
     mensaje:
-      hallazgos.filter((h) => h.ambito === 'barreras_lomloe' && h.severidad === 'error').length === 0
-        ? '0 infracciones curriculares entre 6.º Primaria, 1.º–3.º ESO, 4.º Mat. A y 4.º Mat. B.'
-        : 'Revisar las infracciones curriculares detectadas más arriba.',
+      `Errores: ${erroresCurriculares} · Avisos: ${advertenciasCurriculares} · Sin verificar: ${noVerificadosCurriculares} · Candidatos a Superior: ${candidatosSuperior.length}` +
+      (fuenteCurricular === 'provisional'
+        ? ' (reglas provisionales; falta el documento curricular ampliado en el repositorio).'
+        : '.'),
   });
 
   if (casosDominioDetectados > 0) {
@@ -239,27 +396,34 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
     hallazgos.push({
       severidad: 'aviso',
       ambito: 'dominio',
-      idReferencia: `${casosDominioDetectados} casos curados`,
-      mensaje: 'Casos didácticos fuera de dominio real (división por 0, √(-16), log₂(-8), log(0), log₁(5)) etiquetados para control en SymPy.',
+      tipo: 'aviso_didactico',
+      idReferencia: `${casosDominioDetectados} casos curados de dominio`,
+      mensaje:
+        'Casos didácticos fuera de dominio real etiquetados con control_dominio (no eximen de revisar el resto de sus campos).',
     });
   }
 
   avisos++;
   hallazgos.push({
-    severidad: 'aviso',
+    severidad: 'not_verified',
     ambito: 'matematica',
+    tipo: 'falta_informacion',
     idReferencia: 'Verificación externa SymPy',
-    mensaje: 'Descarga el JSON y ejecuta scripts/audit_banco.py en Google Colab o terminal para la prueba simbólica independiente.',
+    mensaje:
+      'La equivalencia simbólica independiente requiere ejecutar scripts/audit_banco.py en un entorno con SymPy instalado.',
   });
 
   const estado: ReporteAuditoria['estado'] =
-    erroresEstructurales > 0 || fallosRacionales > 0 || fallosPasos > 0
+    erroresEstructurales > 0 ||
+    fallosRacionales > 0 ||
+    fallosPasos > 0 ||
+    erroresCurriculares > 0
       ? 'PENDIENTE DE VALIDACIÓN'
       : 'APROBADO CON LIMITACIONES';
 
   return {
     fecha: new Date().toISOString(),
-    totalAnalizados: banco.length,
+    totalAnalizados: ejercicios.length,
     idsUnicos: vistos.size,
     colisionesIds,
     fallosRacionales,
@@ -269,5 +433,22 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
     avisos,
     hallazgos,
     estado,
+    materia,
+    fuenteCurricular,
+    severidadCurricularGlobal,
+    erroresCurriculares,
+    advertenciasCurriculares,
+    noVerificadosCurriculares,
+    incidenciasCurriculares,
+    candidatosSuperior,
+    resumenPorCurso,
   };
+}
+
+/**
+ * Wrapper retrocompatible con `TeacherPanel.tsx`.
+ * Audita el banco completo vigente sin modificar ningún ejercicio.
+ */
+export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
+  return auditarBancoCurricular(obtenerBancoCompleto());
 }

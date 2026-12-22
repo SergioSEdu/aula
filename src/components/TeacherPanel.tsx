@@ -6,6 +6,7 @@ import {
   Check,
   Download,
   FileCode2,
+  HelpCircle,
   Lock,
   LogOut,
   ShieldCheck,
@@ -55,7 +56,9 @@ export function TeacherPanel({ scriptPythonContent, onVolver }: TeacherPanelProp
   const [clave, setClave] = useState('');
   const [errorLogin, setErrorLogin] = useState<string | null>(null);
   const [verificando, setVerificando] = useState(false);
-  const [filtroHallazgo, setFiltroHallazgo] = useState<'todos' | 'ok' | 'aviso' | 'error'>('todos');
+  const [filtroHallazgo, setFiltroHallazgo] = useState<
+    'todos' | 'ok' | 'aviso' | 'error' | 'not_verified'
+  >('todos');
   const [copiado, setCopiado] = useState(false);
 
   const reporte = useMemo(
@@ -287,12 +290,20 @@ export function TeacherPanel({ scriptPythonContent, onVolver }: TeacherPanelProp
                   Auditoría automática interna
                 </h2>
               </div>
-              <span className="text-xs font-semibold px-3 py-1 rounded-md border bg-amber-50 text-amber-950 border-amber-300">
+              <span
+                className={`text-xs font-semibold px-3 py-1 rounded-md border ${
+                  reporte.estado === 'PENDIENTE DE VALIDACIÓN'
+                    ? 'bg-red-50 text-red-900 border-red-300'
+                    : reporte.estado === 'APROBADO'
+                    ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                    : 'bg-amber-50 text-amber-950 border-amber-300'
+                }`}
+              >
                 Estado: {reporte.estado}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
                 <div className="text-xs text-slate-500">Ejercicios verificados</div>
                 <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
@@ -306,32 +317,64 @@ export function TeacherPanel({ scriptPythonContent, onVolver }: TeacherPanelProp
                 </div>
               </div>
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                <div className="text-xs text-slate-500">Errores detectados</div>
+                <div className="text-xs text-slate-500">Errores est./mat.</div>
                 <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
                   {reporte.fallosRacionales + reporte.erroresEstructurales + reporte.fallosPasos}
                 </div>
               </div>
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
-                <div className="text-xs text-slate-500">Casos de dominio</div>
+                <div className="text-xs text-slate-500">Errores curriculares</div>
                 <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
-                  {reporte.casosDominioDetectados}
+                  {reporte.erroresCurriculares ?? 0}
+                </div>
+              </div>
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
+                <div className="text-xs text-slate-500">Sin verificar</div>
+                <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
+                  {reporte.noVerificadosCurriculares ?? 0}
+                </div>
+              </div>
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg">
+                <div className="text-xs text-slate-500">Candidatos Superior</div>
+                <div className="text-2xl font-semibold text-slate-900 tabular-nums mt-1">
+                  {reporte.candidatosSuperior?.length ?? 0}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md w-fit">
-              {(['todos', 'ok', 'aviso', 'error'] as const).map((k) => (
+            {reporte.candidatosSuperior && reporte.candidatosSuperior.length > 0 && (
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                <div className="text-xs font-semibold text-slate-800">
+                  Propuestas de revisión hacia nivel Superior (sin reasignación automática)
+                </div>
+                <div className="grid gap-1.5 text-xs text-slate-700">
+                  {reporte.candidatosSuperior.map((c) => (
+                    <div key={c.idEjercicio} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-mono font-semibold text-slate-900">{c.idEjercicio}</span>
+                      <span className="text-slate-500">
+                        ({c.cursoOrigen}
+                        {c.cursoReferenciaPropuesto ? ` → ref. ${c.cursoReferenciaPropuesto}` : ''})
+                      </span>
+                      <span>{c.motivo}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-md w-fit">
+              {(['todos', 'ok', 'aviso', 'error', 'not_verified'] as const).map((k) => (
                 <button
                   key={k}
                   type="button"
                   onClick={() => setFiltroHallazgo(k)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded capitalize cursor-pointer ${
+                  className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
                     filtroHallazgo === k
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {k}
+                  {k === 'not_verified' ? 'Sin verificar' : k}
                 </button>
               ))}
             </div>
@@ -343,9 +386,11 @@ export function TeacherPanel({ scriptPythonContent, onVolver }: TeacherPanelProp
                 {h.severidad === 'ok' && <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-700" />}
                 {h.severidad === 'aviso' && <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" />}
                 {h.severidad === 'error' && <XCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-700" />}
+                {h.severidad === 'not_verified' && <HelpCircle className="w-4 h-4 mt-0.5 shrink-0 text-slate-500" />}
                 <div>
                   <div className="text-xs text-slate-500">
                     <span className="font-semibold text-slate-900">{h.idReferencia}</span> · <span className="capitalize">{h.ambito}</span>
+                    {h.campo ? ` · ${h.campo}` : ''}
                   </div>
                   <p className="text-slate-700 mt-0.5">{h.mensaje}</p>
                 </div>
