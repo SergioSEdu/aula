@@ -316,6 +316,147 @@ export interface SesionMapaCalor {
   ultimos_registros: RegistroAutoevaluacion[];
 }
 
+export type EstadoResolucionEjercicio =
+  | 'no_realizado'
+  | 'en_curso'
+  | 'incorrecto'
+  | 'correcto';
+
+export type MatrizProgreso = Record<
+  CategoriaErrorId,
+  Record<CursoESO, { aciertos: number; fallos: number }>
+>;
+
+export interface EvaluacionPaso {
+  id: string;
+  /** null exclusivamente para registros históricos migrados desde v2.0.0 sin sesión de resolución. */
+  resolucionId: string | null;
+  ejercicioId: string;
+  curso: CursoESO;
+  pasoOrden: number;
+  categoria: CategoriaErrorId;
+  acierto: boolean;
+  timestamp: string;
+  rondaId: string;
+}
+
+export interface ResolucionEjercicio {
+  id: string;
+  ejercicioId: string;
+  curso: CursoESO;
+  rondaId: string;
+  iniciada_en: string;
+  finalizada_en?: string;
+  /** Número total de pasos esperados del ejercicio para derivar 'en_curso' frente a completado. */
+  pasos_esperados: number;
+  /** Historial íntegro de eventos de autoevaluación de esta resolución (incluye correcciones). */
+  evaluaciones: EvaluacionPaso[];
+}
+
+export interface LegadoV2Agregado {
+  etiqueta: string;
+  origen_version: '2.0.0';
+  migrado_en: string;
+  total_respuestas: number;
+  total_aciertos: number;
+  matriz: MatrizProgreso;
+  registros_migrados_con_detalle: number;
+  total_respuestas_sin_detalle: number;
+}
+
+export interface RondaAprendizaje {
+  id: string;
+  nombre: string;
+  materia: string;
+  creada_en: string;
+  cerrada_en?: string;
+  resoluciones: ResolucionEjercicio[];
+  /** Evaluaciones históricas migradas desde v2.0.0 que carecen de resolución identificable. */
+  evaluaciones_historicas: EvaluacionPaso[];
+  /** Contadores agregados heredados de v2.0.0 cuando no se dispone del detalle completo. */
+  legado_v2_agregado?: LegadoV2Agregado;
+}
+
+export interface ReferenciaBancoProgreso {
+  materia: string;
+  total_ejercicios: number;
+  firma_ids: string;
+}
+
+export interface ProgresoLocalV3 {
+  version: '3.0.0';
+  materia: string;
+  actualizado_en: string;
+  ronda_activa_id: string;
+  rondas: RondaAprendizaje[];
+  banco_ref?: ReferenciaBancoProgreso;
+}
+
+export interface ResumenRondaProgreso {
+  rondaId: string;
+  nombre: string;
+  total_evaluaciones: number;
+  total_aciertos: number;
+  resoluciones_totales: number;
+  ejercicios_intentados: number;
+  ejercicios_correctos: number;
+  ejercicios_incorrectos: number;
+  ejercicios_en_curso: number;
+  tiene_legado_agregado: boolean;
+}
+
+export interface ResumenEjercicioProgreso {
+  ejercicioId: string;
+  estado: EstadoResolucionEjercicio;
+  resolucion_actual_id: string | null;
+  total_resoluciones: number;
+  pasos_evaluados: number;
+  pasos_esperados: number;
+  pasos_correctos: number;
+  pasos_incorrectos: number;
+}
+
+export interface ExportacionProgresoJSON {
+  tipo: 'aula_progreso_local';
+  version: '3.0.0';
+  exportado_en: string;
+  privacidad: 'anonimo_local_sin_datos_personales';
+  banco_ref?: ReferenciaBancoProgreso;
+  resumen: {
+    total_rondas: number;
+    total_resoluciones: number;
+    total_evaluaciones_detalladas: number;
+    total_evaluaciones_historicas: number;
+    total_respuestas_legado_agregado: number;
+    total_respuestas_global: number;
+    total_aciertos_global: number;
+  };
+  progreso: ProgresoLocalV3;
+}
+
+export type EstadoValidacionImportacion =
+  | 'valida'
+  | 'valida_con_ids_ausentes'
+  | 'incompatible'
+  | 'corrupta';
+
+export interface ResultadoImportacionProgreso {
+  estado: EstadoValidacionImportacion;
+  ok: boolean;
+  requiereConfirmacion?: boolean;
+  mensaje: string;
+  errores: string[];
+  advertencias: string[];
+  idsEjerciciosAusentes: string[];
+  progreso?: ProgresoLocalV3;
+  estadisticas?: {
+    rondasAnadidas: number;
+    resolucionesAnadidas: number;
+    evaluacionesAnadidas: number;
+    duplicadosOmitidos: number;
+  };
+}
+
 export interface HallazgoAuditoria {
   severidad: 'ok' | 'aviso' | 'error' | 'not_verified';
   ambito: 'estructura' | 'matematica' | 'dominio' | 'barreras_lomloe' | 'privacidad' | 'rutas';
