@@ -273,6 +273,11 @@ export function RoundsPanel({
                           . No se suman como ejercicios ni resoluciones.
                         </div>
                       )}
+                      {m.shim_legado_count > 0 && (
+                        <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                          Registros sin resolución (modo compatible): {m.shim_legado_count}. No se suman como ejercicios ni resoluciones.
+                        </div>
+                      )}
                     </div>
 
                     {!esActiva && (

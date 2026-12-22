@@ -427,7 +427,7 @@ export interface DiagnosticoEjercicioCelda {
   curso: CursoESO;
   categoria: CategoriaErrorId;
   rondaId: string;
-  origen: 'resolucion_v3' | 'historico_v2';
+  origen: 'resolucion_v3' | 'historico_v2' | 'shim_legado';
   estado: EstadoEjercicioEnCategoria;
   /** null para registros históricos migrados de v2 o shim legado sin resolución identificable. */
   resolucionId: string | null;
@@ -442,6 +442,8 @@ export interface DiagnosticoEjercicioCelda {
   /** Total de evaluaciones (incluidas correcciones) sobre los pasos actualmente asignados a esta categoría. */
   totalEvaluacionesCategoria: number;
   ultimoTimestamp: string;
+  /** true en registros históricos cuando el ejercicio tiene una resolución v3 parcial en otra categoría. */
+  tieneResolucionV3EnOtraCategoria?: boolean;
 }
 
 export interface DetalleCeldaMapaCalor {
@@ -452,8 +454,10 @@ export interface DetalleCeldaMapaCalor {
   correctos: DiagnosticoEjercicioCelda[];
   incorrectos: DiagnosticoEjercicioCelda[];
   en_curso: DiagnosticoEjercicioCelda[];
-  /** Registros históricos v2/shim sin resolución identificable, separados de los ejercicios v3. */
+  /** Registros históricos migrados exclusivamente de v2 sin resolución identificable. */
   historicos_v2: DiagnosticoEjercicioCelda[];
+  /** Registros registrados mediante shim legado sin resolución ni origen migración v2. */
+  registros_shim_legado: DiagnosticoEjercicioCelda[];
   /** Conteos agregados heredados de v2 sin detalle individual por ejercicio. */
   legado_agregado: {
     aciertos: number;
@@ -463,7 +467,7 @@ export interface DetalleCeldaMapaCalor {
   total_ejercicios_v3: number;
   total_completados_v3: number;
   porcentaje_completados_v3: number | null;
-  /** true cuando la casilla no tiene resoluciones v3 y solo aporta datos históricos v2. */
+  /** true cuando la casilla no tiene resoluciones v3 y solo aporta datos históricos v2 o shim legado. */
   solo_historico: boolean;
 }
 
@@ -474,6 +478,7 @@ export interface ResumenCeldaMapaCalor {
   incorrectos: number;
   en_curso: number;
   historicos_v2: number;
+  registros_shim_legado: number;
   legado_aciertos: number;
   legado_fallos: number;
   /** Porcentaje v3 sobre ejercicios completados en esta casilla (correctos / (correctos + incorrectos)). */
@@ -537,6 +542,8 @@ export interface MetricasRonda {
   correcciones_por_categoria: Record<CategoriaErrorId, number>;
   /** Evaluaciones históricas migradas de v2 (no asignadas a resoluciones de esta ronda). */
   evaluaciones_historicas_count: number;
+  /** Evaluaciones sin resolución creadas por el shim de compatibilidad (no migradas de v2). */
+  shim_legado_count: number;
   tiene_legado_agregado: boolean;
   legado_respuestas: number;
   legado_aciertos: number;
@@ -641,6 +648,7 @@ export interface VistaPreviaImportacionProgreso {
   fechaUltimaActualizacion: string | null;
   tieneHistoricosV2: boolean;
   totalRegistrosMigradosV2: number;
+  totalRegistrosShimLegado: number;
   tieneLegadoAgregado: boolean;
   totalRespuestasSinDetalle: number;
   rondaActivaNombre: string;

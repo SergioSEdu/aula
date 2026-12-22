@@ -801,7 +801,12 @@ export function registrarEvaluacionPaso(
   resolucionEncontrada.evaluaciones.push(evaluacion);
   const estadoResolucion = calcularEstadoResolucion(resolucionEncontrada);
   if (estadoResolucion === 'correcto' || estadoResolucion === 'incorrecto') {
-    resolucionEncontrada.finalizada_en = ahora;
+    const iniMs = Date.parse(resolucionEncontrada.iniciada_en);
+    const finMs = Date.parse(ahora);
+    resolucionEncontrada.finalizada_en =
+      Number.isFinite(iniMs) && Number.isFinite(finMs) && finMs < iniMs
+        ? resolucionEncontrada.iniciada_en
+        : ahora;
   } else {
     delete resolucionEncontrada.finalizada_en;
   }
@@ -810,9 +815,54 @@ export function registrarEvaluacionPaso(
   return { progreso: copia, evaluacion, estadoResolucion };
 }
 
+function obtenerTimestampResolucionMs(res: ResolucionEjercicio): number {
+  let maxEvMs = -1;
+  for (const ev of res.evaluaciones) {
+    const ms = Date.parse(ev.timestamp);
+    if (Number.isFinite(ms) && ms > maxEvMs) {
+      maxEvMs = ms;
+    }
+  }
+  if (maxEvMs >= 0) return maxEvMs;
+
+  if (res.finalizada_en) {
+    const finMs = Date.parse(res.finalizada_en);
+    if (Number.isFinite(finMs)) return finMs;
+  }
+
+  const iniMs = Date.parse(res.iniciada_en);
+  if (Number.isFinite(iniMs)) return iniMs;
+
+  return -1;
+}
+
+/**
+ * Ordena cronológicamente las resoluciones válidas (con al menos una evaluación)
+ * sin mutar el array almacenado. En empate de fecha o ausencia de fecha fiable,
+ * desempata por `iniciada_en` y después por el índice original del array.
+ */
+function ordenarResolucionesCronologico(
+  resoluciones: ResolucionEjercicio[]
+): ResolucionEjercicio[] {
+  return resoluciones
+    .filter((res) => res.evaluaciones.length > 0)
+    .map((res, idx) => ({
+      res,
+      idx,
+      ts: obtenerTimestampResolucionMs(res),
+      ini: Number.isFinite(Date.parse(res.iniciada_en)) ? Date.parse(res.iniciada_en) : -1,
+    }))
+    .sort((a, b) => {
+      if (a.ts !== b.ts) return a.ts - b.ts;
+      if (a.ini !== b.ini) return a.ini - b.ini;
+      return a.idx - b.idx;
+    })
+    .map((item) => item.res);
+}
+
 /**
  * Obtiene el estado actual y resumen de un ejercicio en una ronda (o en la ronda activa por defecto).
- * El estado global refleja exclusivamente la última resolución con al menos una evaluación real;
+ * El estado global refleja exclusivamente la última resolución cronológica con al menos una evaluación real;
  * las resoluciones vacías heredadas se conservan en el almacenamiento sin ocultar resultados válidos.
  */
 export function calcularEstadoEjercicio(
@@ -837,8 +887,8 @@ export function calcularEstadoEjercicio(
     };
   }
 
-  const resolucionesValidas = ronda.resoluciones.filter(
-    (res) => res.ejercicioId === ejercicioId && res.evaluaciones.length > 0
+  const resolucionesValidas = ordenarResolucionesCronologico(
+    ronda.resoluciones.filter((res) => res.ejercicioId === ejercicioId)
   );
   if (resolucionesValidas.length === 0) {
     return {
@@ -1007,8 +1057,9 @@ export function seleccionarRondaActiva(
 }
 
 /**
- * Devuelve la resolución más reciente con al menos una evaluación real para un ejercicio
- * dentro de la ronda indicada (o de la ronda activa si no se especifica).
+ * Devuelve la resolución más reciente (por fecha válida y desempate determinista)
+ * con al menos una evaluación real para un ejercicio dentro de la ronda indicada
+ * (o de la ronda activa si no se especifica).
  * Ignora resoluciones vacías heredadas sin eliminarlas del historial almacenado.
  */
 export function obtenerUltimaResolucionValidaEjercicio(
@@ -1020,13 +1071,10 @@ export function obtenerUltimaResolucionValidaEjercicio(
     ? progreso.rondas.find((r) => r.id === rondaId)
     : obtenerRondaActiva(progreso);
   if (!ronda) return null;
-  for (let i = ronda.resoluciones.length - 1; i >= 0; i--) {
-    const res = ronda.resoluciones[i];
-    if (res.ejercicioId === ejercicioId && res.evaluaciones.length > 0) {
-      return res;
-    }
-  }
-  return null;
+  const ordenadas = ordenarResolucionesCronologico(
+    ronda.resoluciones.filter((res) => res.ejercicioId === ejercicioId)
+  );
+  return ordenadas.length > 0 ? ordenadas[ordenadas.length - 1] : null;
 }
 
 /**
@@ -1203,8 +1251,8 @@ export function calcularMetricasRonda(
   let resIncorrectas = 0;
   let resEnCurso = 0;
 
-  // Ignorar borradores o resoluciones vacías sin evaluaciones.
-  const resolucionesValidas = ronda.resoluciones.filter((res) => res.evaluaciones.length > 0);
+  // Ignorar borradores o resoluciones vacías sin evaluaciones, y ordenar cronológicamente.
+  const resolucionesValidas = ordenarResolucionesCronologico(ronda.resoluciones);
   const ultimaPorEjercicio = new Map<string, ResolucionEjercicio>();
 
   for (const res of resolucionesValidas) {
@@ -1282,6 +1330,7 @@ export function calcularMetricasRonda(
     evaluacionesPasos > 0 ? Math.round((aciertosPasos / evaluacionesPasos) * 100) : null;
 
   const historicasMigradasCount = ronda.evaluaciones_historicas.filter(esEvaluacionMigradaV2).length;
+  const shimLegadoCount = ronda.evaluaciones_historicas.filter((ev) => !esEvaluacionMigradaV2(ev)).length;
 
   return {
     rondaId: ronda.id,
@@ -1316,9 +1365,66 @@ export function calcularMetricasRonda(
     por_categoria_historial: porCategoriaHistorial,
     correcciones_por_categoria: correccionesPorCategoria,
     evaluaciones_historicas_count: historicasMigradasCount,
+    shim_legado_count: shimLegadoCount,
     tiene_legado_agregado: Boolean(ronda.legado_v2_agregado),
     legado_respuestas: ronda.legado_v2_agregado?.total_respuestas ?? 0,
     legado_aciertos: ronda.legado_v2_agregado?.total_aciertos ?? 0,
+  };
+}
+
+/**
+ * Calcula la matriz y totales del estado ACTUAL de una ronda tomando exclusivamente
+ * la última evaluación válida de cada paso de la última resolución cronológica de cada ejercicio.
+ * Excluye fallos ya corregidos, resoluciones vacías y contadores agregados heredados.
+ */
+export function calcularMatrizActualRonda(
+  progreso: ProgresoLocalV3,
+  rondaId?: string
+): {
+  matriz: MatrizProgreso;
+  total_pasos: number;
+  total_aciertos: number;
+  total_fallos: number;
+  porcentaje: number | null;
+} {
+  const matriz = crearMatrizVacia();
+  const ronda = rondaId
+    ? progreso.rondas.find((r) => r.id === rondaId)
+    : obtenerRondaActiva(progreso);
+  if (!ronda) {
+    return { matriz, total_pasos: 0, total_aciertos: 0, total_fallos: 0, porcentaje: null };
+  }
+
+  const ultimaPorEjercicio = new Map<string, ResolucionEjercicio>();
+  for (const res of ordenarResolucionesCronologico(ronda.resoluciones)) {
+    ultimaPorEjercicio.set(res.ejercicioId, res);
+  }
+
+  let totalPasos = 0;
+  let totalAciertos = 0;
+  let totalFallos = 0;
+
+  for (const res of ultimaPorEjercicio.values()) {
+    const porPaso = obtenerUltimasEvaluacionesPorPaso(res);
+    for (const ev of porPaso.values()) {
+      totalPasos += 1;
+      if (ev.acierto) {
+        matriz[ev.categoria][ev.curso].aciertos += 1;
+        totalAciertos += 1;
+      } else {
+        matriz[ev.categoria][ev.curso].fallos += 1;
+        totalFallos += 1;
+      }
+    }
+  }
+
+  const porcentaje = totalPasos > 0 ? Math.round((totalAciertos / totalPasos) * 100) : null;
+  return {
+    matriz,
+    total_pasos: totalPasos,
+    total_aciertos: totalAciertos,
+    total_fallos: totalFallos,
+    porcentaje,
   };
 }
 
@@ -1363,6 +1469,7 @@ export function compararRondas(
   rondaAId: string,
   rondaBId: string
 ): ComparacionRondas | null {
+  if (rondaAId === rondaBId) return null;
   const rondaA = calcularMetricasRonda(progreso, rondaAId);
   const rondaB = calcularMetricasRonda(progreso, rondaBId);
   if (!rondaA || !rondaB) return null;
@@ -1589,7 +1696,7 @@ function validarEvaluacionPaso(
   return val as unknown as EvaluacionPaso;
 }
 
-function validarEstructuraProgresoV3(entrada: unknown): {
+export function validarEstructuraProgresoV3(entrada: unknown): {
   errores: string[];
   idsEjercicios: Set<string>;
 } {
@@ -1639,8 +1746,12 @@ function validarEstructuraProgresoV3(entrada: unknown): {
     if (!esStringNoVacio(r.nombre)) errores.push(`${rPath}.nombre inválido.`);
     if (!esStringNoVacio(r.materia)) errores.push(`${rPath}.materia inválido.`);
     if (!esFechaISOValida(r.creada_en)) errores.push(`${rPath}.creada_en inválido.`);
-    if (r.cerrada_en !== undefined && !esFechaISOValida(r.cerrada_en)) {
-      errores.push(`${rPath}.cerrada_en inválido.`);
+    if (r.cerrada_en !== undefined) {
+      if (!esFechaISOValida(r.cerrada_en)) {
+        errores.push(`${rPath}.cerrada_en inválido.`);
+      } else if (esFechaISOValida(r.creada_en) && Date.parse(r.cerrada_en) < Date.parse(r.creada_en)) {
+        errores.push(`${rPath}.cerrada_en no puede ser anterior a creada_en.`);
+      }
     }
 
     if (!Array.isArray(r.resoluciones)) {
@@ -1674,10 +1785,18 @@ function validarEstructuraProgresoV3(entrada: unknown): {
         if (!esFechaISOValida(res.iniciada_en)) {
           errores.push(`${resPath}.iniciada_en inválido.`);
         }
-        if (res.finalizada_en !== undefined && !esFechaISOValida(res.finalizada_en)) {
-          errores.push(`${resPath}.finalizada_en inválido.`);
+        if (res.finalizada_en !== undefined) {
+          if (!esFechaISOValida(res.finalizada_en)) {
+            errores.push(`${resPath}.finalizada_en inválido.`);
+          } else if (
+            esFechaISOValida(res.iniciada_en) &&
+            Date.parse(res.finalizada_en) < Date.parse(res.iniciada_en)
+          ) {
+            errores.push(`${resPath}.finalizada_en no puede ser anterior a iniciada_en.`);
+          }
         }
-        if (!esEnteroPositivo(res.pasos_esperados)) {
+        const pasosEsperadosValidos = esEnteroPositivo(res.pasos_esperados);
+        if (!pasosEsperadosValidos) {
           errores.push(`${resPath}.pasos_esperados debe ser un entero positivo.`);
         }
         if (!Array.isArray(res.evaluaciones)) {
@@ -1698,6 +1817,16 @@ function validarEstructuraProgresoV3(entrada: unknown): {
               }
               idsEvaluaciones.add(ev.id);
               if (esStringNoVacio(ev.ejercicioId)) idsEjercicios.add(ev.ejercicioId);
+            }
+            if (
+              ev &&
+              pasosEsperadosValidos &&
+              esEnteroPositivo(ev.pasoOrden) &&
+              ev.pasoOrden > (res.pasos_esperados as number)
+            ) {
+              errores.push(
+                `${resPath}.evaluaciones[${ei}].pasoOrden (${ev.pasoOrden}) supera pasos_esperados (${res.pasos_esperados}).`
+              );
             }
           }
         }
@@ -1734,19 +1863,49 @@ function validarEstructuraProgresoV3(entrada: unknown): {
         if (!esStringNoVacio(leg.etiqueta)) errores.push(`${legPath}.etiqueta inválida.`);
         if (leg.origen_version !== '2.0.0') errores.push(`${legPath}.origen_version inválida.`);
         if (!esFechaISOValida(leg.migrado_en)) errores.push(`${legPath}.migrado_en inválido.`);
-        if (!esEnteroNoNegativo(leg.total_respuestas)) {
+        const totRespValido = esEnteroNoNegativo(leg.total_respuestas);
+        const totAcValido = esEnteroNoNegativo(leg.total_aciertos);
+        const regDetValido = esEnteroNoNegativo(leg.registros_migrados_con_detalle);
+        const sinDetValido = esEnteroNoNegativo(leg.total_respuestas_sin_detalle);
+        if (!totRespValido) {
           errores.push(`${legPath}.total_respuestas inválido.`);
         }
-        if (!esEnteroNoNegativo(leg.total_aciertos)) {
+        if (!totAcValido) {
           errores.push(`${legPath}.total_aciertos inválido.`);
         }
-        if (!esEnteroNoNegativo(leg.registros_migrados_con_detalle)) {
+        if (!regDetValido) {
           errores.push(`${legPath}.registros_migrados_con_detalle inválido.`);
         }
-        if (!esEnteroNoNegativo(leg.total_respuestas_sin_detalle)) {
+        if (!sinDetValido) {
           errores.push(`${legPath}.total_respuestas_sin_detalle inválido.`);
         }
+        if (totRespValido && totAcValido && (leg.total_aciertos as number) > (leg.total_respuestas as number)) {
+          errores.push(`${legPath}.total_aciertos no puede superar total_respuestas.`);
+        }
+        if (
+          totRespValido &&
+          regDetValido &&
+          sinDetValido &&
+          (leg.registros_migrados_con_detalle as number) + (leg.total_respuestas_sin_detalle as number) !==
+            (leg.total_respuestas as number)
+        ) {
+          errores.push(
+            `${legPath} incoherente: registros_migrados_con_detalle + total_respuestas_sin_detalle debe coincidir con total_respuestas.`
+          );
+        }
+        const erroresAntesMatriz = errores.length;
         validarMatriz(leg.matriz, `${legPath}.matriz`, errores);
+        if (errores.length === erroresAntesMatriz && totRespValido && totAcValido) {
+          const sumas = sumarMatriz(leg.matriz as MatrizProgreso);
+          if (
+            sumas.respuestas !== (leg.total_respuestas as number) ||
+            sumas.aciertos !== (leg.total_aciertos as number)
+          ) {
+            errores.push(
+              `${legPath}.matriz no coincide con total_respuestas/total_aciertos declarados.`
+            );
+          }
+        }
       }
     }
   }
@@ -1870,13 +2029,25 @@ function combinarProgresos(
   };
 }
 
-export function tieneDatosProgreso(progreso: ProgresoLocalV3): boolean {
+export function tieneEvaluacionesProgreso(progreso: ProgresoLocalV3): boolean {
   return progreso.rondas.some(
     (r) =>
       r.resoluciones.length > 0 ||
       r.evaluaciones_historicas.length > 0 ||
       Boolean(r.legado_v2_agregado && r.legado_v2_agregado.total_respuestas > 0)
   );
+}
+
+/**
+ * Distingue un almacenamiento estrictamente vacío (única ronda inicial por defecto sin datos)
+ * de un progreso con evaluaciones o con rondas creadas/renombradas por el usuario.
+ */
+export function tieneDatosProgreso(progreso: ProgresoLocalV3): boolean {
+  if (tieneEvaluacionesProgreso(progreso)) return true;
+  if (progreso.rondas.length > 1) return true;
+  const unica = progreso.rondas[0];
+  if (!unica) return false;
+  return unica.id !== RONDA_INICIAL_ID || unica.nombre.trim() !== RONDA_INICIAL_NOMBRE;
 }
 
 /**
@@ -2227,6 +2398,7 @@ export function obtenerDetalleCeldaMapaCalor(
       incorrectos: [],
       en_curso: [],
       historicos_v2: [],
+      registros_shim_legado: [],
       legado_agregado: null,
       total_ejercicios_v3: 0,
       total_completados_v3: 0,
@@ -2235,11 +2407,22 @@ export function obtenerDetalleCeldaMapaCalor(
     };
   }
 
-  // 1. Última resolución válida (no vacía) de cada ejercicio dentro de esta ronda.
+  // 1. Última resolución válida (no vacía) de cada ejercicio dentro de esta ronda,
+  //    ordenada cronológicamente de forma determinista.
   const ultimaResPorEjercicio = new Map<string, ResolucionEjercicio>();
-  for (const res of ronda.resoluciones) {
-    if (res.evaluaciones.length === 0) continue;
+  for (const res of ordenarResolucionesCronologico(ronda.resoluciones)) {
     ultimaResPorEjercicio.set(res.ejercicioId, res);
+  }
+
+  // Categorías actualmente evaluadas en v3 por ejercicio, para no ocultar registros históricos
+  // de categorías que una resolución v3 parcial todavía no haya evaluado (H-02).
+  const categoriasV3PorEjercicio = new Map<string, Set<CategoriaErrorId>>();
+  for (const [ejId, ultimaRes] of ultimaResPorEjercicio.entries()) {
+    const cats = new Set<CategoriaErrorId>();
+    for (const ev of obtenerUltimasEvaluacionesPorPaso(ultimaRes).values()) {
+      cats.add(ev.categoria);
+    }
+    categoriasV3PorEjercicio.set(ejId, cats);
   }
 
   const correctos: DiagnosticoEjercicioCelda[] = [];
@@ -2322,75 +2505,92 @@ export function obtenerDetalleCeldaMapaCalor(
     }
   }
 
-  // 2. Registros históricos v2 / shim legado (sin resolución identificable) de ESTA ronda.
-  //    Si un ejercicio ya tiene resolución v3 en esta ronda, no se duplica aquí.
-  const histPorEjercicio = new Map<string, EvaluacionPaso[]>();
-  for (const ev of ronda.evaluaciones_historicas) {
-    if (ev.curso !== curso) continue;
-    if (ultimaResPorEjercicio.has(ev.ejercicioId)) continue;
-    const lista = histPorEjercicio.get(ev.ejercicioId) ?? [];
-    lista.push(ev);
-    histPorEjercicio.set(ev.ejercicioId, lista);
-  }
-
-  const historicosV2: DiagnosticoEjercicioCelda[] = [];
-  for (const [ejercicioId, lista] of histPorEjercicio.entries()) {
-    const ordenadas = [...lista].sort((a, b) => compararTimestampsISO(a.timestamp, b.timestamp));
-    const ultimasPorPaso = new Map<number, EvaluacionPaso>();
-    const historialPorPaso = new Map<number, EvaluacionPaso[]>();
-    for (const ev of ordenadas) {
-      ultimasPorPaso.set(ev.pasoOrden, ev);
-      const hp = historialPorPaso.get(ev.pasoOrden) ?? [];
-      hp.push(ev);
-      historialPorPaso.set(ev.pasoOrden, hp);
+  // 2. Registros sin resolución de ESTA ronda, separados explícitamente entre
+  //    migracion_v2 (historicos_v2) y shim_legado (registros_shim_legado) (H-04).
+  //    Solo se excluye un ejercicio si su resolución v3 ya evaluó ESTA categoría (H-02).
+  const construirListaSinResolucion = (
+    eventos: EvaluacionPaso[],
+    origen: 'historico_v2' | 'shim_legado'
+  ): DiagnosticoEjercicioCelda[] => {
+    const porEjercicio = new Map<string, EvaluacionPaso[]>();
+    for (const ev of eventos) {
+      if (ev.curso !== curso) continue;
+      const catsV3 = categoriasV3PorEjercicio.get(ev.ejercicioId);
+      if (catsV3 && catsV3.has(categoria)) continue;
+      const lista = porEjercicio.get(ev.ejercicioId) ?? [];
+      lista.push(ev);
+      porEjercicio.set(ev.ejercicioId, lista);
     }
 
-    const pasosEnCategoria: number[] = [];
-    let pasosCorrectosCat = 0;
-    let pasosIncorrectosCat = 0;
-    let tuvoFalloCorregido = false;
-    let totalEvalCat = 0;
-    let maxTimestamp = '';
-    let maxMs = -1;
+    const salida: DiagnosticoEjercicioCelda[] = [];
+    for (const [ejercicioId, lista] of porEjercicio.entries()) {
+      const ordenadas = [...lista].sort((a, b) => compararTimestampsISO(a.timestamp, b.timestamp));
+      const ultimasPorPaso = new Map<number, EvaluacionPaso>();
+      const historialPorPaso = new Map<number, EvaluacionPaso[]>();
+      for (const ev of ordenadas) {
+        ultimasPorPaso.set(ev.pasoOrden, ev);
+        const hp = historialPorPaso.get(ev.pasoOrden) ?? [];
+        hp.push(ev);
+        historialPorPaso.set(ev.pasoOrden, hp);
+      }
 
-    for (const [orden, ultimaEv] of ultimasPorPaso.entries()) {
-      if (ultimaEv.categoria !== categoria) continue;
-      pasosEnCategoria.push(orden);
-      if (ultimaEv.acierto) pasosCorrectosCat += 1;
-      else pasosIncorrectosCat += 1;
-      const hp = historialPorPaso.get(orden) ?? [ultimaEv];
-      totalEvalCat += hp.length;
-      if (ultimaEv.acierto && hp.some((ev) => !ev.acierto)) {
-        tuvoFalloCorregido = true;
+      const pasosEnCategoria: number[] = [];
+      let pasosCorrectosCat = 0;
+      let pasosIncorrectosCat = 0;
+      let tuvoFalloCorregido = false;
+      let totalEvalCat = 0;
+      let maxTimestamp = '';
+      let maxMs = -1;
+
+      for (const [orden, ultimaEv] of ultimasPorPaso.entries()) {
+        if (ultimaEv.categoria !== categoria) continue;
+        pasosEnCategoria.push(orden);
+        if (ultimaEv.acierto) pasosCorrectosCat += 1;
+        else pasosIncorrectosCat += 1;
+        const hp = historialPorPaso.get(orden) ?? [ultimaEv];
+        totalEvalCat += hp.length;
+        if (ultimaEv.acierto && hp.some((ev) => !ev.acierto)) {
+          tuvoFalloCorregido = true;
+        }
+        const ms = Date.parse(ultimaEv.timestamp);
+        if (Number.isFinite(ms) && ms >= maxMs) {
+          maxMs = ms;
+          maxTimestamp = ultimaEv.timestamp;
+        } else if (!maxTimestamp) {
+          maxTimestamp = ultimaEv.timestamp;
+        }
       }
-      const ms = Date.parse(ultimaEv.timestamp);
-      if (Number.isFinite(ms) && ms >= maxMs) {
-        maxMs = ms;
-        maxTimestamp = ultimaEv.timestamp;
-      } else if (!maxTimestamp) {
-        maxTimestamp = ultimaEv.timestamp;
-      }
+
+      if (pasosEnCategoria.length === 0) continue;
+      pasosEnCategoria.sort((a, b) => a - b);
+
+      const catsV3 = categoriasV3PorEjercicio.get(ejercicioId);
+      salida.push({
+        ejercicioId,
+        curso,
+        categoria,
+        rondaId: ronda.id,
+        origen,
+        estado: pasosIncorrectosCat > 0 ? 'incorrecto' : 'correcto',
+        resolucionId: null,
+        pasosEnCategoria,
+        pasosCorrectosCategoria: pasosCorrectosCat,
+        pasosIncorrectosCategoria: pasosIncorrectosCat,
+        tuvoFalloCorregido,
+        totalEvaluacionesCategoria: totalEvalCat,
+        ultimoTimestamp: maxTimestamp,
+        ...(catsV3 && catsV3.size > 0 && !catsV3.has(categoria)
+          ? { tieneResolucionV3EnOtraCategoria: true }
+          : {}),
+      });
     }
+    return salida;
+  };
 
-    if (pasosEnCategoria.length === 0) continue;
-    pasosEnCategoria.sort((a, b) => a - b);
-
-    historicosV2.push({
-      ejercicioId,
-      curso,
-      categoria,
-      rondaId: ronda.id,
-      origen: 'historico_v2',
-      estado: pasosIncorrectosCat > 0 ? 'incorrecto' : 'correcto',
-      resolucionId: null,
-      pasosEnCategoria,
-      pasosCorrectosCategoria: pasosCorrectosCat,
-      pasosIncorrectosCategoria: pasosIncorrectosCat,
-      tuvoFalloCorregido,
-      totalEvaluacionesCategoria: totalEvalCat,
-      ultimoTimestamp: maxTimestamp,
-    });
-  }
+  const eventosMigradosV2 = ronda.evaluaciones_historicas.filter(esEvaluacionMigradaV2);
+  const eventosShimLegado = ronda.evaluaciones_historicas.filter((ev) => !esEvaluacionMigradaV2(ev));
+  const historicosV2 = construirListaSinResolucion(eventosMigradosV2, 'historico_v2');
+  const registrosShimLegado = construirListaSinResolucion(eventosShimLegado, 'shim_legado');
 
   // Orden estable y legible por ID de ejercicio.
   const ordenarPorId = (a: DiagnosticoEjercicioCelda, b: DiagnosticoEjercicioCelda) =>
@@ -2399,14 +2599,15 @@ export function obtenerDetalleCeldaMapaCalor(
   incorrectos.sort(ordenarPorId);
   enCurso.sort(ordenarPorId);
   historicosV2.sort(ordenarPorId);
+  registrosShimLegado.sort(ordenarPorId);
 
   // 3. Conteos agregados de legado v2 para esta casilla (solo en la ronda que lo posee).
   let legadoAgregado: DetalleCeldaMapaCalor['legado_agregado'] = null;
   if (ronda.legado_v2_agregado) {
     const celdaLeg = ronda.legado_v2_agregado.matriz[categoria][curso];
     if (celdaLeg.aciertos + celdaLeg.fallos > 0) {
-      const eventosDetalladosEnCelda = ronda.evaluaciones_historicas.filter(
-        (ev) => esEvaluacionMigradaV2(ev) && ev.curso === curso && ev.categoria === categoria
+      const eventosDetalladosEnCelda = eventosMigradosV2.filter(
+        (ev) => ev.curso === curso && ev.categoria === categoria
       ).length;
       legadoAgregado = {
         aciertos: celdaLeg.aciertos,
@@ -2421,7 +2622,8 @@ export function obtenerDetalleCeldaMapaCalor(
   const pctCompletadosV3 =
     totalCompletadosV3 > 0 ? Math.round((correctos.length / totalCompletadosV3) * 100) : null;
   const soloHistorico =
-    totalEjerciciosV3 === 0 && (historicosV2.length > 0 || legadoAgregado !== null);
+    totalEjerciciosV3 === 0 &&
+    (historicosV2.length > 0 || registrosShimLegado.length > 0 || legadoAgregado !== null);
 
   return {
     curso,
@@ -2432,6 +2634,7 @@ export function obtenerDetalleCeldaMapaCalor(
     incorrectos,
     en_curso: enCurso,
     historicos_v2: historicosV2,
+    registros_shim_legado: registrosShimLegado,
     legado_agregado: legadoAgregado,
     total_ejercicios_v3: totalEjerciciosV3,
     total_completados_v3: totalCompletadosV3,
@@ -2461,6 +2664,7 @@ export function calcularMatrizDiagnosticoRonda(
         incorrectos: detalle.incorrectos.length,
         en_curso: detalle.en_curso.length,
         historicos_v2: detalle.historicos_v2.length,
+        registros_shim_legado: detalle.registros_shim_legado.length,
         legado_aciertos: detalle.legado_agregado?.aciertos ?? 0,
         legado_fallos: detalle.legado_agregado?.fallos ?? 0,
         porcentaje_completados_v3: detalle.porcentaje_completados_v3,
@@ -2525,6 +2729,7 @@ export function analizarArchivoImportacionProgreso(
   let totalEvaluacionesDetalladas = 0;
   let totalEvaluacionesHistoricas = 0;
   let totalRegistrosMigradosV2 = 0;
+  let totalRegistrosShimLegado = 0;
   let tieneLegadoAgregado = false;
   let totalRespuestasSinDetalle = 0;
   const idsEjerciciosConActividad = new Set<string>();
@@ -2545,6 +2750,8 @@ export function analizarArchivoImportacionProgreso(
       idsEjerciciosConActividad.add(ev.ejercicioId);
       if (esEvaluacionMigradaV2(ev)) {
         totalRegistrosMigradosV2 += 1;
+      } else {
+        totalRegistrosShimLegado += 1;
       }
     }
     if (ronda.legado_v2_agregado) {
@@ -2573,6 +2780,7 @@ export function analizarArchivoImportacionProgreso(
     fechaUltimaActualizacion: esFechaISOValida(p.actualizado_en) ? p.actualizado_en : null,
     tieneHistoricosV2: totalRegistrosMigradosV2 > 0 || tieneLegadoAgregado,
     totalRegistrosMigradosV2,
+    totalRegistrosShimLegado,
     tieneLegadoAgregado,
     totalRespuestasSinDetalle,
     rondaActivaNombre: rondaActiva?.nombre ?? '',

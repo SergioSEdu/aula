@@ -19,7 +19,12 @@ export interface EstadoPanelImportacion {
 interface ProgressImportPanelProps {
   estado: EstadoPanelImportacion;
   tieneProgresoActual: boolean;
+  soloRondasVacias?: boolean;
+  tieneRawPreservado?: boolean;
   onDescargarCopiaSeguridad: () => void;
+  onDescargarRawPreservado?: () => void;
+  rawPreservadoDescargado?: boolean;
+  errorRawPreservado?: string | null;
   onToggleConfirmacion: (confirmado: boolean) => void;
   onConfirmarRestauracion: () => void;
   onCancelar: () => void;
@@ -55,7 +60,12 @@ function describirFormato(vp: VistaPreviaImportacionProgreso): string {
 export function ProgressImportPanel({
   estado,
   tieneProgresoActual,
+  soloRondasVacias = false,
+  tieneRawPreservado = false,
   onDescargarCopiaSeguridad,
+  onDescargarRawPreservado,
+  rawPreservadoDescargado = false,
+  errorRawPreservado = null,
   onToggleConfirmacion,
   onConfirmarRestauracion,
   onCancelar,
@@ -151,7 +161,7 @@ export function ProgressImportPanel({
   const vp = estado.analisis?.vistaPrevia;
   if (!vp) return null;
 
-  const requiereConfirmacionExplicita = tieneProgresoActual;
+  const requiereConfirmacionExplicita = tieneProgresoActual || tieneRawPreservado;
   const botonConfirmarDeshabilitado =
     Boolean(estado.errorCopia) ||
     (requiereConfirmacionExplicita && !estado.confirmadoSustituir);
@@ -245,6 +255,14 @@ export function ProgressImportPanel({
                 : 'No'}
             </span>
           </div>
+          {vp.totalRegistrosShimLegado > 0 && (
+            <div>
+              <span className="font-medium text-slate-800">
+                Registros sin resolución (modo compatible):{' '}
+              </span>
+              <span className="tabular-nums">{vp.totalRegistrosShimLegado}</span>
+            </div>
+          )}
         </div>
 
         {vp.advertencias.length > 0 && (
@@ -261,29 +279,68 @@ export function ProgressImportPanel({
               <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" />
               <div className="space-y-1">
                 <div className="font-semibold">
-                  Ya existe progreso guardado en este navegador
+                  {tieneRawPreservado
+                    ? 'Se han detectado datos locales previos dañados sin procesar'
+                    : soloRondasVacias
+                    ? 'Ya existen rondas creadas en este navegador'
+                    : 'Ya existe progreso guardado en este navegador'}
                 </div>
                 <p>
-                  La restauración <strong>sustituirá por completo</strong> tu progreso local actual. No se mezclarán ni combinarán rondas entre archivos. Te recomendamos descargar primero una copia de seguridad.
+                  {tieneRawPreservado ? (
+                    <>
+                      El navegador conserva un registro local previo que no pudo interpretarse. No se trata como almacenamiento vacío: la restauración <strong>sustituirá y eliminará esos datos sin procesar</strong> únicamente cuando la confirmes. Puedes descargarlos antes para conservar una copia intacta.
+                    </>
+                  ) : (
+                    <>
+                      La restauración <strong>sustituirá por completo</strong> tu progreso local actual. No se mezclarán ni combinarán rondas entre archivos. Te recomendamos descargar primero una copia de seguridad.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pl-6">
-              <button
-                type="button"
-                onClick={onDescargarCopiaSeguridad}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100 transition-colors cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Descargar copia de seguridad
-              </button>
+              {tieneRawPreservado && onDescargarRawPreservado && (
+                <button
+                  type="button"
+                  onClick={onDescargarRawPreservado}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Descargar datos sin procesar
+                </button>
+              )}
+              {rawPreservadoDescargado && !errorRawPreservado && (
+                <span className="text-xs font-medium text-emerald-800">
+                  Datos sin procesar descargados.
+                </span>
+              )}
+              {tieneProgresoActual && (
+                <button
+                  type="button"
+                  onClick={onDescargarCopiaSeguridad}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Descargar copia de seguridad
+                </button>
+              )}
               {estado.copiaDescargada && !estado.errorCopia && (
                 <span className="text-xs font-medium text-emerald-800">
                   Copia de seguridad descargada.
                 </span>
               )}
             </div>
+
+            {errorRawPreservado && (
+              <div
+                role="alert"
+                className="ml-6 p-2.5 rounded-md bg-red-50 border border-red-200 text-xs text-red-900"
+              >
+                <strong>No se pudieron descargar los datos sin procesar: </strong>
+                {errorRawPreservado}
+              </div>
+            )}
 
             {estado.errorCopia && (
               <div
@@ -303,7 +360,9 @@ export function ProgressImportPanel({
                 className="mt-0.5 rounded border-amber-400 text-slate-900 focus:ring-slate-900"
               />
               <span>
-                Confirmo que quiero sustituir el progreso local actual por el contenido de este archivo.
+                {tieneRawPreservado
+                  ? 'Confirmo que quiero sustituir los datos locales previos (incluidos los datos sin procesar dañados) por el contenido de este archivo.'
+                  : 'Confirmo que quiero sustituir el progreso local actual por el contenido de este archivo.'}
               </span>
             </label>
           </div>

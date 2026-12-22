@@ -17,15 +17,18 @@ import {
   calcularRecomendacion,
   descargarJSON,
   intentarDescargarJSON,
+  intentarDescargarTexto,
 } from '../utils/heatmapStorage';
 import {
   analizarArchivoImportacionProgreso,
+  calcularMatrizActualRonda,
   calcularMatrizDiagnosticoRonda,
-  calcularMatrizYTotales,
+  calcularMetricasRonda,
   exportarProgresoJSON,
   importarProgresoJSON,
   obtenerRondaActiva,
   tieneDatosProgreso,
+  tieneEvaluacionesProgreso,
 } from '../utils/progressStorage';
 import {
   ProgressImportPanel,
@@ -46,6 +49,7 @@ interface HeatmapPanelProps {
   onIrACurso: (curso: CursoESO) => void;
   progresoV3?: ProgresoLocalV3;
   storageError?: string | null;
+  rawPreservado?: string;
   onCrearRonda?: (nombre: string) => void;
   onSeleccionarRonda?: (rondaId: string) => void;
   onRestaurarProgreso?: (progreso: ProgresoLocalV3) => void;
@@ -162,11 +166,17 @@ function TarjetaEjercicioDiagnostico({
                   : 'font-medium text-red-800'
               }
             >
-              Último paso v2: {item.estado === 'correcto' ? 'acierto' : 'fallo'}
+              {item.origen === 'shim_legado' ? 'Registro sin resolución' : 'Último paso v2'}:{' '}
+              {item.estado === 'correcto' ? 'acierto' : 'fallo'}
             </span>
           </>
         )}
       </div>
+      {variante === 'historico' && item.tieneResolucionV3EnOtraCategoria && (
+        <div className="text-[11px] text-slate-500">
+          Tiene intento v3 parcial en otra categoría; dato histórico conservado.
+        </div>
+      )}
     </div>
   );
 
@@ -192,6 +202,7 @@ export function HeatmapPanel({
   onIrACurso,
   progresoV3,
   storageError,
+  rawPreservado,
   onCrearRonda,
   onSeleccionarRonda,
   onRestaurarProgreso,
@@ -204,6 +215,8 @@ export function HeatmapPanel({
   const [estadoImportacion, setEstadoImportacion] = useState<EstadoPanelImportacion>({
     fase: 'inactivo',
   });
+  const [rawPreservadoDescargado, setRawPreservadoDescargado] = useState(false);
+  const [errorRawPreservado, setErrorRawPreservado] = useState<string | null>(null);
   const [errorExportacion, setErrorExportacion] = useState<string | null>(null);
   const inputArchivoRef = useRef<HTMLInputElement | null>(null);
 
@@ -244,27 +257,50 @@ export function HeatmapPanel({
     [progresoV3, rondaActiva]
   );
 
-  // Sesión proyectada únicamente para la ronda activa (para las 3 tarjetas resumen y recomendación).
-  const sesionActiva = useMemo<SesionMapaCalor>(() => {
-    if (!progresoV3 || !rondaActiva) return sesion;
-    const { matriz, total_respuestas, total_aciertos } = calcularMatrizYTotales(progresoV3, {
-      rondaId: rondaActiva.id,
-    });
+  const metricasActiva = useMemo(
+    () => (progresoV3 && rondaActiva ? calcularMetricasRonda(progresoV3, rondaActiva.id) : null),
+    [progresoV3, rondaActiva]
+  );
+
+  // Estado actual de los pasos en la ronda activa (última evaluación válida por paso).
+  const actualRonda = useMemo(
+    () =>
+      progresoV3 && rondaActiva ? calcularMatrizActualRonda(progresoV3, rondaActiva.id) : null,
+    [progresoV3, rondaActiva]
+  );
+
+  const sesionActual = useMemo<SesionMapaCalor>(() => {
+    if (!actualRonda || !progresoV3) return sesion;
     return {
       version: '2.0.0',
       actualizado_en: progresoV3.actualizado_en,
-      total_respuestas,
-      total_aciertos,
-      matriz,
+      total_respuestas: actualRonda.total_pasos,
+      total_aciertos: actualRonda.total_aciertos,
+      matriz: actualRonda.matriz,
       ultimos_registros: sesion.ultimos_registros,
     };
-  }, [progresoV3, rondaActiva, sesion]);
+  }, [actualRonda, progresoV3, sesion]);
 
-  const recomendacion = useMemo(() => calcularRecomendacion(sesionActiva), [sesionActiva]);
-  const porcentajeGlobal =
-    sesionActiva.total_respuestas > 0
-      ? Math.round((sesionActiva.total_aciertos / sesionActiva.total_respuestas) * 100)
-      : null;
+  const recomendacion = useMemo(
+    () =>
+      calcularRecomendacion(sesionActual, {
+        modoActual: Boolean(actualRonda),
+        nombreRonda: rondaActiva?.nombre,
+      }),
+    [sesionActual, actualRonda, rondaActiva]
+  );
+  const porcentajeGlobal = actualRonda
+    ? actualRonda.porcentaje
+    : sesion.total_respuestas > 0
+    ? Math.round((sesion.total_aciertos / sesion.total_respuestas) * 100)
+    : null;
+  const totalPasosActuales = actualRonda ? actualRonda.total_pasos : sesion.total_respuestas;
+  const totalAciertosActuales = actualRonda
+    ? actualRonda.total_aciertos
+    : sesion.total_aciertos;
+  const totalFallosActuales = actualRonda
+    ? actualRonda.total_fallos
+    : sesion.total_respuestas - sesion.total_aciertos;
 
   // Índice rápido de solo lectura del banco de ejercicios para identificar cada ficha en el detalle.
   const indiceEjercicios = useMemo(() => {
@@ -294,6 +330,11 @@ export function HeatmapPanel({
     () => (progresoV3 ? tieneDatosProgreso(progresoV3) : false),
     [progresoV3]
   );
+  const soloRondasVacias = useMemo(
+    () => hayProgresoActual && !(progresoV3 ? tieneEvaluacionesProgreso(progresoV3) : false),
+    [hayProgresoActual, progresoV3]
+  );
+  const tieneRawPreservado = rawPreservado !== undefined;
 
   const exportarProgresoActual = () => {
     setErrorExportacion(null);
@@ -361,6 +402,8 @@ export function HeatmapPanel({
       return;
     }
 
+    setRawPreservadoDescargado(false);
+    setErrorRawPreservado(null);
     setEstadoImportacion({
       fase: 'vista_previa',
       nombreArchivo: file.name,
@@ -405,10 +448,22 @@ export function HeatmapPanel({
     }));
   };
 
+  const handleDescargarRawPreservado = () => {
+    if (rawPreservado === undefined) return;
+    const res = intentarDescargarTexto('progreso-local-danado-sin-procesar.txt', rawPreservado);
+    if (!res.ok) {
+      setRawPreservadoDescargado(false);
+      setErrorRawPreservado(res.error ?? 'No se pudieron descargar los datos sin procesar.');
+      return;
+    }
+    setRawPreservadoDescargado(true);
+    setErrorRawPreservado(null);
+  };
+
   const handleConfirmarRestauracion = () => {
     if (!progresoV3 || !onRestaurarProgreso || !estadoImportacion.contenidoJSON) return;
     if (estadoImportacion.errorCopia) return;
-    if (hayProgresoActual && !estadoImportacion.confirmadoSustituir) return;
+    if ((hayProgresoActual || tieneRawPreservado) && !estadoImportacion.confirmadoSustituir) return;
 
     const resultado = importarProgresoJSON(estadoImportacion.contenidoJSON, progresoV3, {
       modo: 'sustituir',
@@ -427,6 +482,8 @@ export function HeatmapPanel({
     }
 
     onRestaurarProgreso(resultado.progreso);
+    setRawPreservadoDescargado(false);
+    setErrorRawPreservado(null);
     const vp = estadoImportacion.analisis?.vistaPrevia;
     setEstadoImportacion({
       fase: 'exito',
@@ -484,26 +541,42 @@ export function HeatmapPanel({
       }
       if (resumen.solo_historico) {
         const legTotal = resumen.legado_aciertos + resumen.legado_fallos;
+        const todosHist = [
+          ...resumen.detalle.historicos_v2,
+          ...resumen.detalle.registros_shim_legado,
+        ];
         const ac =
           legTotal > 0
             ? resumen.legado_aciertos
-            : resumen.detalle.historicos_v2.filter((h) => h.estado === 'correcto').length;
+            : todosHist.filter((h) => h.estado === 'correcto').length;
         const fa =
           legTotal > 0
             ? resumen.legado_fallos
-            : resumen.detalle.historicos_v2.filter((h) => h.estado === 'incorrecto').length;
+            : todosHist.filter((h) => h.estado === 'incorrecto').length;
         const tot = ac + fa;
         const pct = tot > 0 ? Math.round((ac / tot) * 100) : null;
+        const soloShim =
+          resumen.detalle.historicos_v2.length === 0 &&
+          !resumen.detalle.legado_agregado?.tiene_sin_detalle &&
+          resumen.detalle.registros_shim_legado.length > 0;
+        const etiquetaCorta = soloShim ? 'sin res.' : 'hist. v2';
+        const etiquetaAria = soloShim
+          ? `Solo registros sin resolución: ${pct ?? 0} %, ${ac} aciertos, ${fa} fallos`
+          : `Solo histórico v2: ${pct ?? 0} %, ${ac} aciertos, ${fa} fallos${
+              resumen.detalle.registros_shim_legado.length > 0
+                ? ' (incluye registros sin resolución)'
+                : ''
+            }`;
         return {
           clase: intensidadCelda(ac, fa),
-          etiquetaEstado: `Solo histórico v2: ${pct ?? 0} %, ${ac} aciertos, ${fa} fallos`,
+          etiquetaEstado: etiquetaAria,
           nodo: (
             <>
               <div className="font-semibold">{pct === null ? '—' : `${pct} %`}</div>
               <div className="opacity-80 mt-0.5">
                 {ac}✓ / {fa}✗
               </div>
-              <div className="text-[10px] opacity-70 mt-0.5">hist. v2</div>
+              <div className="text-[10px] opacity-70 mt-0.5">{etiquetaCorta}</div>
             </>
           ),
         };
@@ -655,12 +728,21 @@ export function HeatmapPanel({
         <ProgressImportPanel
           estado={estadoImportacion}
           tieneProgresoActual={hayProgresoActual}
+          soloRondasVacias={soloRondasVacias}
+          tieneRawPreservado={tieneRawPreservado}
           onDescargarCopiaSeguridad={handleDescargarCopiaSeguridad}
+          onDescargarRawPreservado={handleDescargarRawPreservado}
+          rawPreservadoDescargado={rawPreservadoDescargado}
+          errorRawPreservado={errorRawPreservado}
           onToggleConfirmacion={(confirmado) =>
             setEstadoImportacion((prev) => ({ ...prev, confirmadoSustituir: confirmado }))
           }
           onConfirmarRestauracion={handleConfirmarRestauracion}
-          onCancelar={() => setEstadoImportacion({ fase: 'inactivo' })}
+          onCancelar={() => {
+            setRawPreservadoDescargado(false);
+            setErrorRawPreservado(null);
+            setEstadoImportacion({ fase: 'inactivo' });
+          }}
         />
       )}
 
@@ -759,6 +841,12 @@ export function HeatmapPanel({
                         ? 'registro histórico v2'
                         : 'registros históricos v2'
                     }`}
+                  {detalleSeleccionado.registros_shim_legado.length > 0 &&
+                    ` · ${detalleSeleccionado.registros_shim_legado.length} ${
+                      detalleSeleccionado.registros_shim_legado.length === 1
+                        ? 'registro sin resolución'
+                        : 'registros sin resolución'
+                    }`}
                 </p>
               )}
             </div>
@@ -781,6 +869,7 @@ export function HeatmapPanel({
               </p>
             ) : detalleSeleccionado.total_ejercicios_v3 === 0 &&
               detalleSeleccionado.historicos_v2.length === 0 &&
+              detalleSeleccionado.registros_shim_legado.length === 0 &&
               !detalleSeleccionado.legado_agregado ? (
               <div className="py-6 text-center space-y-2">
                 <p className="text-sm font-medium text-slate-700">
@@ -894,12 +983,12 @@ export function HeatmapPanel({
                   </div>
                 )}
 
-                {/* Sección separada para registros históricos v2 sin resolución */}
+                {/* Sección separada para registros históricos migrados de v2 */}
                 {detalleSeleccionado.historicos_v2.length > 0 && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
                       <h4 className="text-xs font-semibold text-slate-800">
-                        Registros históricos heredados (v2)
+                        Registros históricos migrados de v2
                       </h4>
                       <span className="text-xs font-semibold text-slate-600 tabular-nums">
                         {detalleSeleccionado.historicos_v2.length}
@@ -912,6 +1001,34 @@ export function HeatmapPanel({
                       {detalleSeleccionado.historicos_v2.map((item) => (
                         <TarjetaEjercicioDiagnostico
                           key={item.ejercicioId}
+                          item={item}
+                          ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                          variante="historico"
+                          onAbrirEjercicio={onAbrirEjercicio}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sección separada para registros sin resolución (modo compatible / shim_legado) */}
+                {detalleSeleccionado.registros_shim_legado.length > 0 && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                      <h4 className="text-xs font-semibold text-slate-800">
+                        Registros sin resolución (modo compatible)
+                      </h4>
+                      <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                        {detalleSeleccionado.registros_shim_legado.length}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      Se guardaron sin una resolución asociada mediante la interfaz compatible. No proceden de una migración v2 ni se suman a los ejercicios de la ronda.
+                    </p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {detalleSeleccionado.registros_shim_legado.map((item) => (
+                        <TarjetaEjercicioDiagnostico
+                          key={`shim-${item.ejercicioId}`}
                           item={item}
                           ejercicio={indiceEjercicios.get(item.ejercicioId)}
                           variante="historico"
@@ -936,26 +1053,57 @@ export function HeatmapPanel({
         </section>
       )}
 
-      {/* Resumen compacto bajo el mapa */}
+      {/* Resumen compacto bajo el mapa (basado en el estado actual de los pasos) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
           <div className="text-xs text-slate-500">
-            {rondaActiva ? 'Pasos autoevaluados (ronda activa)' : 'Pasos autoevaluados'}
+            {actualRonda ? 'Pasos autoevaluados (estado actual)' : 'Pasos autoevaluados'}
           </div>
           <div className="text-2xl font-semibold text-slate-900 mt-1 tabular-nums">
-            {sesionActiva.total_respuestas}
+            {totalPasosActuales}
           </div>
-          <div className="text-xs text-slate-500 mt-0.5">Solo en este dispositivo</div>
+          <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+            {metricasActiva &&
+            (metricasActiva.evaluaciones_pasos !== totalPasosActuales ||
+              metricasActiva.correcciones_pasos > 0 ||
+              metricasActiva.legado_respuestas > 0 ||
+              metricasActiva.shim_legado_count > 0) ? (
+              <>
+                Historial: {metricasActiva.evaluaciones_pasos}{' '}
+                {metricasActiva.evaluaciones_pasos === 1 ? 'evaluación' : 'evaluaciones'}
+                {metricasActiva.correcciones_pasos > 0 &&
+                  ` · ${metricasActiva.correcciones_pasos} ${
+                    metricasActiva.correcciones_pasos === 1 ? 'corrección' : 'correcciones'
+                  }`}
+                {metricasActiva.legado_respuestas > 0 &&
+                  ` · ${metricasActiva.legado_respuestas} v2`}
+                {metricasActiva.shim_legado_count > 0 &&
+                  ` · ${metricasActiva.shim_legado_count} sin res.`}
+              </>
+            ) : (
+              'Solo en este dispositivo'
+            )}
+          </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Porcentaje de acierto</div>
+          <div className="text-xs text-slate-500">
+            {actualRonda ? 'Porcentaje actual de acierto' : 'Porcentaje de acierto'}
+          </div>
           <div className="text-2xl font-semibold text-slate-900 mt-1 tabular-nums">
             {porcentajeGlobal === null ? '—' : `${porcentajeGlobal} %`}
           </div>
           <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
-            {sesionActiva.total_aciertos} aciertos ·{' '}
-            {sesionActiva.total_respuestas - sesionActiva.total_aciertos} fallos
+            {totalAciertosActuales} aciertos · {totalFallosActuales}{' '}
+            {actualRonda ? 'fallos actuales' : 'fallos'}
           </div>
+          {metricasActiva &&
+            metricasActiva.porcentaje_historico_pasos !== null &&
+            (metricasActiva.correcciones_pasos > 0 ||
+              metricasActiva.porcentaje_historico_pasos !== porcentajeGlobal) && (
+              <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                Historial bruto: {metricasActiva.porcentaje_historico_pasos} %
+              </div>
+            )}
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col justify-between">
           <div>

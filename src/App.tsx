@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   BookOpen,
   ChevronDown,
@@ -432,6 +433,16 @@ export default function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }
             }}
+            title={
+              enSeccionMates
+                ? 'Evaluaciones históricas totales en todas las rondas (incluye correcciones y datos heredados)'
+                : undefined
+            }
+            aria-label={
+              enSeccionMates
+                ? `Mi progreso: ${sesion.total_respuestas} evaluaciones históricas totales en todas las rondas, incluyendo correcciones y datos heredados`
+                : 'Entrar en Matemáticas'
+            }
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {enSeccionMates ? `Mi progreso (${sesion.total_respuestas})` : 'Entrar en Matemáticas'}
@@ -993,6 +1004,20 @@ export default function App() {
         {/* ================= NIVEL 3: LABORATORIO DE OPERACIONES COMBINADAS ================= */}
         {vista === 'operaciones' && (
           <div className="space-y-8">
+            {storageError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950"
+              >
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" />
+                <div>
+                  <span className="font-semibold">Aviso de almacenamiento local: </span>
+                  <span>
+                    {storageError} Es posible que los cambios no se guarden en este navegador.
+                  </span>
+                </div>
+              </div>
+            )}
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
                 <button
@@ -1302,7 +1327,7 @@ export default function App() {
                           : estadoEj === 'incorrecto'
                           ? 'bg-red-500'
                           : estadoEj === 'en_curso'
-                          ? 'bg-amber-500'
+                          ? 'bg-blue-500'
                           : active
                           ? 'bg-slate-500'
                           : 'bg-slate-300';
@@ -1437,6 +1462,7 @@ export default function App() {
             onIrACurso={(c) => irALab(c, 'tema')}
             progresoV3={progresoV3}
             storageError={storageError}
+            rawPreservado={rawPreservado}
             onCrearRonda={handleCrearRonda}
             onSeleccionarRonda={handleSeleccionarRonda}
             onRestaurarProgreso={handleRestaurarProgreso}

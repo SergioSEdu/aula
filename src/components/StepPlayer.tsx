@@ -50,7 +50,7 @@ const ESTADO_EJERCICIO_STYLE: Record<
   { label: string; className: string }
 > = {
   no_realizado: {
-    label: 'Sin iniciar en esta ronda',
+    label: 'Sin iniciar',
     className: 'bg-slate-100 text-slate-600 border-slate-200',
   },
   en_curso: {
@@ -58,7 +58,7 @@ const ESTADO_EJERCICIO_STYLE: Record<
     className: 'bg-blue-50 text-blue-900 border-blue-200',
   },
   incorrecto: {
-    label: 'Con fallos',
+    label: 'Incorrecto',
     className: 'bg-red-50 text-red-900 border-red-200',
   },
   correcto: {

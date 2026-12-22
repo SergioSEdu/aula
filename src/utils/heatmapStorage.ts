@@ -112,7 +112,10 @@ export interface RecomendacionPractica {
   tasaAcierto: number | null;
 }
 
-export function calcularRecomendacion(sesion: SesionMapaCalor): RecomendacionPractica {
+export function calcularRecomendacion(
+  sesion: SesionMapaCalor,
+  opciones?: { modoActual?: boolean; nombreRonda?: string }
+): RecomendacionPractica {
   let peorRatio = 2;
   let peorFallos = -1;
   let targetCurso: CursoESO = '1eso';
@@ -137,15 +140,20 @@ export function calcularRecomendacion(sesion: SesionMapaCalor): RecomendacionPra
   const catMeta = CATEGORIAS_ERROR.find((c) => c.id === targetCat)!;
 
   if (peorFallos <= 0) {
+    const sinEvaluaciones = sesion.total_respuestas === 0;
+    const motivo = sinEvaluaciones
+      ? opciones?.modoActual
+        ? 'Aún no hay pasos autoevaluados en la ronda activa. Puedes empezar por la prueba diagnóstica de 6.º→1.º o elegir tu curso.'
+        : 'Aún no hay autoevaluaciones guardadas en este navegador. Puedes empezar por la prueba diagnóstica de 6.º→1.º o elegir tu curso.'
+      : opciones?.modoActual
+      ? 'Sin fallos pendientes en el estado actual de esta ronda. Puedes probar un nivel más alto o los ejercicios trampa.'
+      : 'Sin fallos registrados todavía. Puedes probar un nivel más alto o los ejercicios trampa.';
     return {
       curso: '1eso',
       cursoNombre: '1.º ESO',
       categoria: 'jerarquia',
       categoriaNombre: 'Jerarquía de operaciones',
-      motivo:
-        sesion.total_respuestas === 0
-          ? 'Aún no hay autoevaluaciones guardadas en este navegador. Puedes empezar por la prueba diagnóstica de 6.º→1.º o elegir tu curso.'
-          : 'Sin fallos registrados todavía. Puedes probar un nivel más alto o los ejercicios trampa.',
+      motivo,
       tasaAcierto:
         sesion.total_respuestas > 0
           ? Math.round((sesion.total_aciertos / sesion.total_respuestas) * 100)
@@ -153,12 +161,16 @@ export function calcularRecomendacion(sesion: SesionMapaCalor): RecomendacionPra
     };
   }
 
+  const prefijoFallo = opciones?.modoActual ? 'fallo actual' : 'fallo';
+  const prefijoFallos = opciones?.modoActual ? 'fallos actuales' : 'fallos';
   return {
     curso: targetCurso,
     cursoNombre: cursoMeta.nombre,
     categoria: targetCat,
     categoriaNombre: catMeta.label,
-    motivo: `Tienes ${peorFallos} fallo${peorFallos > 1 ? 's' : ''} aquí (${Math.round(peorRatio * 100)} % de acierto). Repasar este bloque te ayudará a afianzarlo.`,
+    motivo: `Tienes ${peorFallos} ${
+      peorFallos > 1 ? prefijoFallos : prefijoFallo
+    } aquí (${Math.round(peorRatio * 100)} % de acierto). Repasar este bloque te ayudará a afianzarlo.`,
     tasaAcierto: Math.round(peorRatio * 100),
   };
 }
@@ -232,4 +244,48 @@ export function descargarTexto(nombreArchivo: string, contenido: string, mime = 
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Variante segura de descarga de texto sin procesar (p. ej. respaldo bruto de datos dañados).
+ */
+export function intentarDescargarTexto(
+  nombreArchivo: string,
+  contenido: string,
+  mime = 'text/plain;charset=utf-8'
+): { ok: boolean; error?: string } {
+  try {
+    if (
+      typeof Blob === 'undefined' ||
+      typeof URL === 'undefined' ||
+      typeof URL.createObjectURL !== 'function' ||
+      typeof document === 'undefined'
+    ) {
+      return {
+        ok: false,
+        error: 'Este entorno no permite generar descargas locales.',
+      };
+    }
+    const blob = new Blob([contenido], { type: mime });
+    const url = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = nombreArchivo;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo generar la descarga del respaldo.',
+    };
+  }
 }
