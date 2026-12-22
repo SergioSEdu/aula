@@ -22,6 +22,11 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Configurar Bun
         uses: oven-sh/setup-bun@v2
 
@@ -32,7 +37,7 @@ jobs:
         run: bun run lint
 
       - name: Compilar para GitHub Pages (/aula/)
-        run: bun run build -- --base=/aula/
+        run: bun run build
 
       - name: Subir artefacto dist/ a Pages
         uses: actions/upload-pages-artifact@v3
