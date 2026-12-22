@@ -288,6 +288,19 @@ export default function App() {
     setStorageError(reinicio.resultado.ok ? null : reinicio.resultado.error ?? null);
   };
 
+  /**
+   * Sincroniza la interfaz tras una restauración atómica ya persistida y verificada
+   * en el almacenamiento local por `importarProgresoJSON`.
+   */
+  const handleRestaurarProgreso = (restaurado: ProgresoLocalV3) => {
+    progresoRef.current = restaurado;
+    setProgresoV3(restaurado);
+    setBorradorNuevoIntento(null);
+    setCeldaMapaSeleccionada(null);
+    setRawPreservado(undefined);
+    setStorageError(null);
+  };
+
   const puente = PUENTES_ESPIRAL[curso];
   const teoria = TEORIA_POR_CURSO[curso];
   const cursoMeta = CURSOS_META.find((c) => c.id === curso)!;
@@ -1426,6 +1439,7 @@ export default function App() {
             storageError={storageError}
             onCrearRonda={handleCrearRonda}
             onSeleccionarRonda={handleSeleccionarRonda}
+            onRestaurarProgreso={handleRestaurarProgreso}
             celdaSeleccionada={celdaMapaSeleccionada}
             onCambiarCeldaSeleccionada={setCeldaMapaSeleccionada}
             onAbrirEjercicio={abrirEjercicioDesdeMapa}

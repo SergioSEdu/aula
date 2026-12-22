@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, Check, Clock, Download, RotateCcw, X } from 'lucide-react';
-import { obtenerBancoPorCurso } from '../data/bankGenerator';
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { AlertTriangle, ArrowRight, Check, Clock, Download, RotateCcw, Upload, X } from 'lucide-react';
+import { obtenerBancoCompleto, obtenerBancoPorCurso } from '../data/bankGenerator';
 import {
   CATEGORIAS_ERROR,
   CURSOS_META,
@@ -16,13 +16,24 @@ import {
 import {
   calcularRecomendacion,
   descargarJSON,
+  intentarDescargarJSON,
 } from '../utils/heatmapStorage';
 import {
+  analizarArchivoImportacionProgreso,
   calcularMatrizDiagnosticoRonda,
   calcularMatrizYTotales,
+  exportarProgresoJSON,
+  importarProgresoJSON,
   obtenerRondaActiva,
+  tieneDatosProgreso,
 } from '../utils/progressStorage';
+import {
+  ProgressImportPanel,
+  type EstadoPanelImportacion,
+} from './ProgressImportPanel';
 import { RoundsPanel } from './RoundsPanel';
+
+const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 
 export interface SeleccionCeldaMapaCalor {
   curso: CursoESO;
@@ -37,6 +48,7 @@ interface HeatmapPanelProps {
   storageError?: string | null;
   onCrearRonda?: (nombre: string) => void;
   onSeleccionarRonda?: (rondaId: string) => void;
+  onRestaurarProgreso?: (progreso: ProgresoLocalV3) => void;
   celdaSeleccionada?: SeleccionCeldaMapaCalor | null;
   onCambiarCeldaSeleccionada?: (seleccion: SeleccionCeldaMapaCalor | null) => void;
   onAbrirEjercicio?: (ejercicioId: string, curso: CursoESO) => void;
@@ -182,12 +194,18 @@ export function HeatmapPanel({
   storageError,
   onCrearRonda,
   onSeleccionarRonda,
+  onRestaurarProgreso,
   celdaSeleccionada,
   onCambiarCeldaSeleccionada,
   onAbrirEjercicio,
 }: HeatmapPanelProps) {
   const [confirmandoReset, setConfirmandoReset] = useState(false);
   const [seleccionInterna, setSeleccionInterna] = useState<SeleccionCeldaMapaCalor | null>(null);
+  const [estadoImportacion, setEstadoImportacion] = useState<EstadoPanelImportacion>({
+    fase: 'inactivo',
+  });
+  const [errorExportacion, setErrorExportacion] = useState<string | null>(null);
+  const inputArchivoRef = useRef<HTMLInputElement | null>(null);
 
   const esControlada = onCambiarCeldaSeleccionada !== undefined;
   const seleccionActual = esControlada ? (celdaSeleccionada ?? null) : seleccionInterna;
@@ -271,7 +289,22 @@ export function HeatmapPanel({
     ? CATEGORIAS_ERROR.find((c) => c.id === seleccionActual.categoria) ?? null
     : null;
 
-  const exportarResumenAnonimo = () => {
+  const idsBanco = useMemo(() => obtenerBancoCompleto().map((ej) => ej.id), []);
+  const hayProgresoActual = useMemo(
+    () => (progresoV3 ? tieneDatosProgreso(progresoV3) : false),
+    [progresoV3]
+  );
+
+  const exportarProgresoActual = () => {
+    setErrorExportacion(null);
+    if (progresoV3) {
+      const payload = exportarProgresoJSON(progresoV3, { idsBanco });
+      const res = intentarDescargarJSON('aula-progreso-local.json', payload);
+      if (!res.ok) {
+        setErrorExportacion(res.error ?? 'No se pudo generar la descarga del progreso.');
+      }
+      return;
+    }
     descargarJSON('mi-progreso-anonimo.json', {
       tipo: 'resumen_sesion_anonimo',
       privacidad: 'sin_registro_ni_datos_identificativos',
@@ -279,6 +312,131 @@ export function HeatmapPanel({
       porcentaje_acierto_global: porcentajeGlobal,
       recomendacion,
       sesion,
+    });
+  };
+
+  const resetearInputArchivo = () => {
+    if (inputArchivoRef.current) {
+      inputArchivoRef.current.value = '';
+    }
+  };
+
+  const handleSeleccionarArchivo = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    resetearInputArchivo();
+    if (!file || !progresoV3) return;
+
+    if (file.size > MAX_IMPORT_BYTES) {
+      setEstadoImportacion({
+        fase: 'error_archivo',
+        nombreArchivo: file.name,
+        errorOperacion: 'El archivo supera el tamaño máximo admitido (25 MB).',
+      });
+      return;
+    }
+
+    let contenido = '';
+    try {
+      contenido = await file.text();
+    } catch {
+      setEstadoImportacion({
+        fase: 'error_archivo',
+        nombreArchivo: file.name,
+        errorOperacion: 'No se pudo leer el contenido del archivo seleccionado.',
+      });
+      return;
+    }
+
+    const analisis = analizarArchivoImportacionProgreso(contenido, progresoV3, {
+      idsBancoActual: idsBanco,
+      nombreArchivo: file.name,
+    });
+
+    if (!analisis.ok || !analisis.vistaPrevia) {
+      setEstadoImportacion({
+        fase: 'error_archivo',
+        nombreArchivo: file.name,
+        analisis,
+      });
+      return;
+    }
+
+    setEstadoImportacion({
+      fase: 'vista_previa',
+      nombreArchivo: file.name,
+      contenidoJSON: contenido,
+      analisis,
+      confirmadoSustituir: false,
+      copiaDescargada: false,
+      errorCopia: null,
+      errorOperacion: null,
+    });
+  };
+
+  const handleDescargarCopiaSeguridad = () => {
+    if (!progresoV3) return;
+    let payload: unknown;
+    try {
+      payload = exportarProgresoJSON(progresoV3, { idsBanco });
+    } catch (err) {
+      setEstadoImportacion((prev) => ({
+        ...prev,
+        copiaDescargada: false,
+        errorCopia:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo preparar la copia de seguridad del progreso actual.',
+      }));
+      return;
+    }
+    const res = intentarDescargarJSON('copia-seguridad-progreso-aula.json', payload);
+    if (!res.ok) {
+      setEstadoImportacion((prev) => ({
+        ...prev,
+        copiaDescargada: false,
+        errorCopia: res.error ?? 'No se pudo descargar la copia de seguridad.',
+      }));
+      return;
+    }
+    setEstadoImportacion((prev) => ({
+      ...prev,
+      copiaDescargada: true,
+      errorCopia: null,
+    }));
+  };
+
+  const handleConfirmarRestauracion = () => {
+    if (!progresoV3 || !onRestaurarProgreso || !estadoImportacion.contenidoJSON) return;
+    if (estadoImportacion.errorCopia) return;
+    if (hayProgresoActual && !estadoImportacion.confirmadoSustituir) return;
+
+    const resultado = importarProgresoJSON(estadoImportacion.contenidoJSON, progresoV3, {
+      modo: 'sustituir',
+      autorizado: true,
+      idsBancoActual: idsBanco,
+      persistir: true,
+    });
+
+    if (!resultado.ok || !resultado.progreso) {
+      setEstadoImportacion((prev) => ({
+        ...prev,
+        errorOperacion:
+          resultado.mensaje || 'No se pudo completar la restauración del progreso.',
+      }));
+      return;
+    }
+
+    onRestaurarProgreso(resultado.progreso);
+    const vp = estadoImportacion.analisis?.vistaPrevia;
+    setEstadoImportacion({
+      fase: 'exito',
+      mensajeExito: vp
+        ? `Se han restaurado ${vp.totalRondas} ${
+            vp.totalRondas === 1 ? 'ronda' : 'rondas'
+          } y ${vp.totalEvaluacionesTotal} ${
+            vp.totalEvaluacionesTotal === 1 ? 'evaluación' : 'evaluaciones'
+          } desde «${vp.nombreArchivo}».`
+        : 'Progreso restaurado correctamente.',
     });
   };
 
@@ -405,12 +563,33 @@ export function HeatmapPanel({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={exportarResumenAnonimo}
+            onClick={exportarProgresoActual}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Descargar mi resumen
+            {progresoV3 ? 'Descargar mi progreso' : 'Descargar mi resumen'}
           </button>
+
+          {progresoV3 && onRestaurarProgreso && (
+            <>
+              <input
+                ref={inputArchivoRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleSeleccionarArchivo}
+                className="sr-only"
+                aria-label="Seleccionar archivo JSON de progreso para importar"
+              />
+              <button
+                type="button"
+                onClick={() => inputArchivoRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Importar progreso
+              </button>
+            </>
+          )}
 
           {!confirmandoReset ? (
             <button
@@ -427,6 +606,7 @@ export function HeatmapPanel({
                 type="button"
                 onClick={() => {
                   onResetSesion();
+                  setEstadoImportacion({ fase: 'inactivo' });
                   setConfirmandoReset(false);
                 }}
                 className="px-3 py-2 text-xs font-semibold text-white bg-red-700 rounded-md hover:bg-red-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -445,6 +625,19 @@ export function HeatmapPanel({
         </div>
       </div>
 
+      {errorExportacion && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 p-4 rounded-lg bg-red-50 border border-red-200 text-xs text-red-950"
+        >
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-red-700" />
+          <div>
+            <span className="font-semibold">Error al descargar: </span>
+            <span>{errorExportacion}</span>
+          </div>
+        </div>
+      )}
+
       {storageError && (
         <div
           role="alert"
@@ -456,6 +649,19 @@ export function HeatmapPanel({
             <span>{storageError}</span>
           </div>
         </div>
+      )}
+
+      {progresoV3 && onRestaurarProgreso && (
+        <ProgressImportPanel
+          estado={estadoImportacion}
+          tieneProgresoActual={hayProgresoActual}
+          onDescargarCopiaSeguridad={handleDescargarCopiaSeguridad}
+          onToggleConfirmacion={(confirmado) =>
+            setEstadoImportacion((prev) => ({ ...prev, confirmadoSustituir: confirmado }))
+          }
+          onConfirmarRestauracion={handleConfirmarRestauracion}
+          onCancelar={() => setEstadoImportacion({ fase: 'inactivo' })}
+        />
       )}
 
       {/* PRIMER BLOQUE: Mapa de calor interactivo protagonista */}

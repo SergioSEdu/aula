@@ -18,12 +18,14 @@ import {
   type ReferenciaBancoProgreso,
   type RegistroAutoevaluacion,
   type ResolucionEjercicio,
+  type ResultadoAnalisisImportacion,
   type ResultadoImportacionProgreso,
   type ResumenCeldaMapaCalor,
   type ResumenEjercicioProgreso,
   type ResumenRondaProgreso,
   type RondaAprendizaje,
   type SesionMapaCalor,
+  type VistaPreviaImportacionProgreso,
 } from '../types/contract';
 
 export const PROGRESO_STORAGE_KEY = 'sergio_s_edu_progreso_v2';
@@ -1533,7 +1535,8 @@ function validarEvaluacionPaso(
   ruta: string,
   rondaIdEsperado: string,
   resolucionIdEsperado: string | null,
-  errores: string[]
+  errores: string[],
+  resolucionEsperada?: { ejercicioId?: unknown; curso?: unknown }
 ): EvaluacionPaso | null {
   if (!esObjetoPlano(val)) {
     errores.push(`${ruta} debe ser un objeto.`);
@@ -1553,8 +1556,26 @@ function validarEvaluacionPaso(
     if (val.resolucionId !== null) {
       errores.push(`${ruta}.resolucionId debe ser null en evaluaciones históricas.`);
     }
-  } else if (val.resolucionId !== resolucionIdEsperado) {
-    errores.push(`${ruta}.resolucionId no coincide con la resolución contenedora.`);
+  } else {
+    if (val.resolucionId !== resolucionIdEsperado) {
+      errores.push(`${ruta}.resolucionId no coincide con la resolución contenedora.`);
+    }
+    if (
+      resolucionEsperada &&
+      esStringNoVacio(resolucionEsperada.ejercicioId) &&
+      esStringNoVacio(val.ejercicioId) &&
+      val.ejercicioId !== resolucionEsperada.ejercicioId
+    ) {
+      errores.push(`${ruta}.ejercicioId no coincide con la resolución contenedora.`);
+    }
+    if (
+      resolucionEsperada &&
+      esCursoValido(resolucionEsperada.curso) &&
+      esCursoValido(val.curso) &&
+      val.curso !== resolucionEsperada.curso
+    ) {
+      errores.push(`${ruta}.curso no coincide con la resolución contenedora.`);
+    }
   }
 
   if (
@@ -1668,7 +1689,8 @@ function validarEstructuraProgresoV3(entrada: unknown): {
               `${resPath}.evaluaciones[${ei}]`,
               r.id,
               res.id,
-              errores
+              errores,
+              { ejercicioId: res.ejercicioId, curso: res.curso }
             );
             if (ev && esStringNoVacio(ev.id)) {
               if (idsEvaluaciones.has(ev.id)) {
@@ -1848,7 +1870,7 @@ function combinarProgresos(
   };
 }
 
-function tieneDatosProgreso(progreso: ProgresoLocalV3): boolean {
+export function tieneDatosProgreso(progreso: ProgresoLocalV3): boolean {
   return progreso.rondas.some(
     (r) =>
       r.resoluciones.length > 0 ||
@@ -2027,9 +2049,47 @@ export function importarProgresoJSON(
     estadisticas = combinado.estadisticas;
   }
 
-  if (opciones.persistir && opciones.adapter !== undefined) {
-    const guardado = guardarProgresoV3(resultadoFinal, opciones.adapter);
+  if (opciones.persistir) {
+    const storage =
+      opciones.adapter === undefined ? obtenerStorageNavegador() : opciones.adapter;
+    if (!storage) {
+      const msg = 'El almacenamiento local no está disponible en este entorno.';
+      return {
+        estado: estadoValidacion,
+        ok: false,
+        mensaje: msg,
+        errores: [msg],
+        advertencias,
+        idsEjerciciosAusentes: idsAusentes,
+      };
+    }
+
+    let rawPrevio: string | null = null;
+    let lecturaPreviaOk = false;
+    try {
+      rawPrevio = storage.getItem(PROGRESO_STORAGE_KEY);
+      lecturaPreviaOk = true;
+    } catch {
+      rawPrevio = null;
+    }
+
+    const serializadoEsperado = JSON.stringify(resultadoFinal);
+    const revertirAlmacenamiento = () => {
+      if (!lecturaPreviaOk) return;
+      try {
+        if (rawPrevio === null) {
+          storage.removeItem(PROGRESO_STORAGE_KEY);
+        } else {
+          storage.setItem(PROGRESO_STORAGE_KEY, rawPrevio);
+        }
+      } catch {
+        // Si el almacenamiento también falla al revertir, se reporta igualmente el error al llamador.
+      }
+    };
+
+    const guardado = guardarProgresoV3(resultadoFinal, storage);
     if (!guardado.ok) {
+      revertirAlmacenamiento();
       return {
         estado: estadoValidacion,
         ok: false,
@@ -2039,14 +2099,25 @@ export function importarProgresoJSON(
         idsEjerciciosAusentes: idsAusentes,
       };
     }
-  } else if (opciones.persistir) {
-    const guardado = guardarProgresoV3(resultadoFinal);
-    if (!guardado.ok) {
+
+    // Verificación posterior de escritura para detectar truncamientos o fallos silenciosos.
+    let verificado = false;
+    try {
+      const leido = storage.getItem(PROGRESO_STORAGE_KEY);
+      verificado = leido === serializadoEsperado;
+    } catch {
+      verificado = false;
+    }
+
+    if (!verificado) {
+      revertirAlmacenamiento();
+      const msg =
+        'No se pudo verificar la escritura del progreso en el almacenamiento local. Se ha conservado o restaurado el estado anterior.';
       return {
         estado: estadoValidacion,
         ok: false,
-        mensaje: guardado.error ?? 'No se pudo guardar el progreso importado.',
-        errores: [guardado.error ?? 'Fallo de almacenamiento.'],
+        mensaje: msg,
+        errores: [msg],
         advertencias,
         idsEjerciciosAusentes: idsAusentes,
       };
@@ -2400,4 +2471,125 @@ export function calcularMatrizDiagnosticoRonda(
   }
   return matriz;
 }
+
+/**
+ * Analiza un archivo JSON para mostrar una vista previa antes de restaurar,
+ * reutilizando íntegramente la validación de `importarProgresoJSON` sin modificar
+ * el almacenamiento local ni duplicar reglas.
+ */
+export function analizarArchivoImportacionProgreso(
+  contenidoJSON: string,
+  progresoActual: ProgresoLocalV3,
+  opciones?: {
+    idsBancoActual?: Iterable<string>;
+    nombreArchivo?: string;
+  }
+): ResultadoAnalisisImportacion {
+  const validacion = importarProgresoJSON(contenidoJSON, progresoActual, {
+    modo: 'sustituir',
+    autorizado: true,
+    idsBancoActual: opciones?.idsBancoActual,
+    persistir: false,
+  });
+
+  if (!validacion.ok || !validacion.progreso) {
+    return {
+      ok: false,
+      estado: validacion.estado,
+      mensaje: validacion.mensaje,
+      errores: validacion.errores,
+      advertencias: validacion.advertencias,
+      idsEjerciciosAusentes: validacion.idsEjerciciosAusentes,
+    };
+  }
+
+  let tipoOrigen: VistaPreviaImportacionProgreso['tipoOrigen'] = 'progreso_v3';
+  let versionOrigen: VistaPreviaImportacionProgreso['versionOrigen'] = '3.0.0';
+  try {
+    const parsed = JSON.parse(contenidoJSON) as Record<string, unknown>;
+    if (parsed.tipo === EXPORTACION_TIPO) {
+      tipoOrigen = 'aula_progreso_local';
+      versionOrigen = '3.0.0';
+    } else if (parsed.version === '2.0.0') {
+      tipoOrigen = 'sesion_v2';
+      versionOrigen = '2.0.0';
+    }
+  } catch {
+    // Ya fue validado por importarProgresoJSON.
+  }
+
+  const p = validacion.progreso;
+  let totalResoluciones = 0;
+  let totalResolucionesValidas = 0;
+  let totalResolucionesVacias = 0;
+  let totalEvaluacionesDetalladas = 0;
+  let totalEvaluacionesHistoricas = 0;
+  let totalRegistrosMigradosV2 = 0;
+  let tieneLegadoAgregado = false;
+  let totalRespuestasSinDetalle = 0;
+  const idsEjerciciosConActividad = new Set<string>();
+
+  for (const ronda of p.rondas) {
+    totalResoluciones += ronda.resoluciones.length;
+    for (const res of ronda.resoluciones) {
+      if (res.evaluaciones.length > 0) {
+        totalResolucionesValidas += 1;
+        idsEjerciciosConActividad.add(res.ejercicioId);
+        totalEvaluacionesDetalladas += res.evaluaciones.length;
+      } else {
+        totalResolucionesVacias += 1;
+      }
+    }
+    totalEvaluacionesHistoricas += ronda.evaluaciones_historicas.length;
+    for (const ev of ronda.evaluaciones_historicas) {
+      idsEjerciciosConActividad.add(ev.ejercicioId);
+      if (esEvaluacionMigradaV2(ev)) {
+        totalRegistrosMigradosV2 += 1;
+      }
+    }
+    if (ronda.legado_v2_agregado) {
+      tieneLegadoAgregado = true;
+      totalRespuestasSinDetalle += ronda.legado_v2_agregado.total_respuestas_sin_detalle;
+    }
+  }
+
+  const rondaActiva = obtenerRondaActiva(p);
+  const vistaPrevia: VistaPreviaImportacionProgreso = {
+    nombreArchivo: opciones?.nombreArchivo ?? 'progreso.json',
+    tipoOrigen,
+    versionOrigen,
+    totalRondas: p.rondas.length,
+    totalResoluciones,
+    totalResolucionesValidas,
+    totalResolucionesVacias,
+    totalEvaluacionesDetalladas,
+    totalEvaluacionesHistoricas,
+    totalEvaluacionesTotal:
+      totalEvaluacionesDetalladas + totalEvaluacionesHistoricas + totalRespuestasSinDetalle,
+    ejerciciosConActividad:
+      totalRespuestasSinDetalle > 0 && idsEjerciciosConActividad.size === 0
+        ? null
+        : idsEjerciciosConActividad.size,
+    fechaUltimaActualizacion: esFechaISOValida(p.actualizado_en) ? p.actualizado_en : null,
+    tieneHistoricosV2: totalRegistrosMigradosV2 > 0 || tieneLegadoAgregado,
+    totalRegistrosMigradosV2,
+    tieneLegadoAgregado,
+    totalRespuestasSinDetalle,
+    rondaActivaNombre: rondaActiva?.nombre ?? '',
+    idsEjerciciosAusentes: validacion.idsEjerciciosAusentes,
+    advertencias: validacion.advertencias,
+  };
+
+  return {
+    ok: true,
+    estado: validacion.estado,
+    mensaje: validacion.mensaje,
+    errores: [],
+    advertencias: validacion.advertencias,
+    idsEjerciciosAusentes: validacion.idsEjerciciosAusentes,
+    vistaPrevia,
+    progreso: p,
+  };
+}
+
 

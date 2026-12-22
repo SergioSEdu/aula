@@ -626,6 +626,39 @@ export interface ResultadoImportacionProgreso {
   };
 }
 
+export interface VistaPreviaImportacionProgreso {
+  nombreArchivo: string;
+  tipoOrigen: 'aula_progreso_local' | 'progreso_v3' | 'sesion_v2';
+  versionOrigen: '3.0.0' | '2.0.0';
+  totalRondas: number;
+  totalResoluciones: number;
+  totalResolucionesValidas: number;
+  totalResolucionesVacias: number;
+  totalEvaluacionesDetalladas: number;
+  totalEvaluacionesHistoricas: number;
+  totalEvaluacionesTotal: number;
+  ejerciciosConActividad: number | null;
+  fechaUltimaActualizacion: string | null;
+  tieneHistoricosV2: boolean;
+  totalRegistrosMigradosV2: number;
+  tieneLegadoAgregado: boolean;
+  totalRespuestasSinDetalle: number;
+  rondaActivaNombre: string;
+  idsEjerciciosAusentes: string[];
+  advertencias: string[];
+}
+
+export interface ResultadoAnalisisImportacion {
+  ok: boolean;
+  estado: EstadoValidacionImportacion;
+  mensaje: string;
+  errores: string[];
+  advertencias: string[];
+  idsEjerciciosAusentes: string[];
+  vistaPrevia?: VistaPreviaImportacionProgreso;
+  progreso?: ProgresoLocalV3;
+}
+
 export interface HallazgoAuditoria {
   severidad: 'ok' | 'aviso' | 'error' | 'not_verified';
   ambito: 'estructura' | 'matematica' | 'dominio' | 'barreras_lomloe' | 'privacidad' | 'rutas';

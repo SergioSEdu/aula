@@ -177,6 +177,51 @@ export function descargarJSON(nombreArchivo: string, payload: unknown): void {
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Variante segura de descarga JSON que informa explícitamente si la copia de seguridad
+ * no pudo serializarse o dispararse en el entorno actual.
+ */
+export function intentarDescargarJSON(
+  nombreArchivo: string,
+  payload: unknown
+): { ok: boolean; error?: string } {
+  try {
+    if (
+      typeof Blob === 'undefined' ||
+      typeof URL === 'undefined' ||
+      typeof URL.createObjectURL !== 'function' ||
+      typeof document === 'undefined'
+    ) {
+      return {
+        ok: false,
+        error: 'Este entorno no permite generar descargas locales.',
+      };
+    }
+    const serializado = JSON.stringify(payload, null, 2);
+    const blob = new Blob([serializado], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = nombreArchivo;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo generar la copia de seguridad del progreso actual.',
+    };
+  }
+}
+
 export function descargarTexto(nombreArchivo: string, contenido: string, mime = 'text/plain;charset=utf-8'): void {
   const blob = new Blob([contenido], { type: mime });
   const url = URL.createObjectURL(blob);
