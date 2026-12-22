@@ -20,7 +20,57 @@ export type NivelJerarquia =
   | 'mult_div'
   | 'suma_resta';
 
-export type NivelDificultad = 'basico' | 'medio' | 'avanzado' | 'trampa';
+export type NivelDificultad =
+  | 'inicial'
+  | 'basico'
+  | 'intermedio'
+  | 'avanzado'
+  | 'experto';
+
+export type ModalidadActividad =
+  | 'aplicacion_directa'
+  | 'multipaso'
+  | 'problema_contexto'
+  | 'interpretacion'
+  | 'razonamiento'
+  | 'comparacion'
+  | 'inverso'
+  | 'deteccion_error'
+  | 'justificacion'
+  | 'conexion_conceptos'
+  | 'transferencia'
+  | 'reto';
+
+export const NIVELES_DIFICULTAD: Array<{
+  id: NivelDificultad;
+  label: string;
+  descripcion: string;
+}> = [
+  { id: 'inicial', label: 'Inicial', descripcion: 'Reconocimiento, comprensión y aplicación directa.' },
+  { id: 'basico', label: 'Básico', descripcion: 'Aplicación de procedimientos conocidos.' },
+  { id: 'intermedio', label: 'Intermedio', descripcion: 'Varios pasos y combinación de procedimientos.' },
+  { id: 'avanzado', label: 'Avanzado', descripcion: 'Selección de estrategias y relación entre conceptos.' },
+  { id: 'experto', label: 'Experto', descripcion: 'Razonamiento complejo, justificación, inversa y transferencia.' },
+];
+
+export const MODALIDADES_ACTIVIDAD: Array<{
+  id: ModalidadActividad;
+  label: string;
+  corto: string;
+}> = [
+  { id: 'aplicacion_directa', label: 'Aplicación directa', corto: 'Directo' },
+  { id: 'multipaso', label: 'Procedimiento de varios pasos', corto: 'Multipaso' },
+  { id: 'problema_contexto', label: 'Problema contextualizado', corto: 'Problema' },
+  { id: 'interpretacion', label: 'Interpretación de información', corto: 'Interpretación' },
+  { id: 'razonamiento', label: 'Razonamiento y deducción', corto: 'Deducción' },
+  { id: 'comparacion', label: 'Comparación y clasificación', corto: 'Comparación' },
+  { id: 'inverso', label: 'Ejercicio inverso', corto: 'Inverso' },
+  { id: 'deteccion_error', label: 'Detección y corrección de errores', corto: 'Error' },
+  { id: 'justificacion', label: 'Justificación de respuestas', corto: 'Justificación' },
+  { id: 'conexion_conceptos', label: 'Relación entre contenidos', corto: 'Conexión' },
+  { id: 'transferencia', label: 'Transferencia a situaciones nuevas', corto: 'Transferencia' },
+  { id: 'reto', label: 'Reto de alta complejidad', corto: 'Reto' },
+];
 
 export interface PasoResolucion {
   orden: number;
@@ -65,6 +115,11 @@ export interface EjercicioCombinado {
   };
   categoria_principal: CategoriaErrorId;
   trampa_habitual: string;
+  modalidad?: ModalidadActividad;
+  contexto?: string;
+  pista?: string;
+  reflexion_final?: string;
+  es_trampa?: boolean;
   origen: 'curado' | 'generado';
   semilla: number;
   puente_espiral?: string;

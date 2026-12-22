@@ -26,8 +26,11 @@ import {
 } from './data/curriculum';
 import {
   CURSOS_META,
+  MODALIDADES_ACTIVIDAD,
+  NIVELES_DIFICULTAD,
   type CategoriaErrorId,
   type CursoESO,
+  type ModalidadActividad,
   type NivelDificultad,
 } from './types/contract';
 import {
@@ -53,6 +56,7 @@ export default function App() {
   const [ejercicioIdx, setEjercicioIdx] = useState(0);
   const [busqueda, setBusqueda] = useState('');
   const [filtroDif, setFiltroDif] = useState<'todos' | NivelDificultad>('todos');
+  const [filtroMod, setFiltroMod] = useState<'todos' | ModalidadActividad>('todos');
   const [mostrarPuentes, setMostrarPuentes] = useState(false);
   const [mostrarTeoria, setMostrarTeoria] = useState(true);
   const [sesion, setSesion] = useState(() => cargarSesionMapaCalor());
@@ -63,15 +67,20 @@ export default function App() {
     const q = busqueda.trim().toLowerCase();
     return bancoCurso.filter((ej) => {
       if (filtroDif !== 'todos' && ej.dificultad !== filtroDif) return false;
+      if (filtroMod !== 'todos' && ej.modalidad !== filtroMod) return false;
       if (!q) return true;
+      const modLabel =
+        MODALIDADES_ACTIVIDAD.find((m) => m.id === ej.modalidad)?.label.toLowerCase() ?? '';
       return (
         ej.id.toLowerCase().includes(q) ||
         ej.bloque.toLowerCase().includes(q) ||
         ej.expresion_texto.toLowerCase().includes(q) ||
-        ej.trampa_habitual.toLowerCase().includes(q)
+        ej.trampa_habitual.toLowerCase().includes(q) ||
+        (ej.contexto?.toLowerCase().includes(q) ?? false) ||
+        modLabel.includes(q)
       );
     });
-  }, [bancoCurso, busqueda, filtroDif]);
+  }, [bancoCurso, busqueda, filtroDif, filtroMod]);
 
   const safeIdx =
     bancoFiltrado.length === 0 ? 0 : Math.min(ejercicioIdx, bancoFiltrado.length - 1);
@@ -82,6 +91,7 @@ export default function App() {
     setEjercicioIdx(0);
     setBusqueda('');
     setFiltroDif('todos');
+    setFiltroMod('todos');
   };
 
   const irAPaginaCurso = (nuevoCurso: CursoESO) => {
@@ -988,29 +998,62 @@ export default function App() {
                         setBusqueda(e.target.value);
                         setEjercicioIdx(0);
                       }}
-                      placeholder="Buscar bloque o trampa..."
+                      placeholder="Buscar bloque, contexto o trampa..."
                       className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900"
                     />
                   </div>
-                  <div className="flex flex-wrap gap-1">
-                    {(['todos', 'trampa', 'basico', 'medio', 'avanzado'] as const).map((d) => (
+                  <div className="flex flex-wrap gap-1" role="group" aria-label="Filtrar por nivel de dificultad">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFiltroDif('todos');
+                        setEjercicioIdx(0);
+                      }}
+                      className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                        filtroDif === 'todos'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      Todos
+                    </button>
+                    {NIVELES_DIFICULTAD.map((nivel) => (
                       <button
-                        key={d}
+                        key={nivel.id}
                         type="button"
+                        title={nivel.descripcion}
                         onClick={() => {
-                          setFiltroDif(d);
+                          setFiltroDif(nivel.id);
                           setEjercicioIdx(0);
                         }}
-                        className={`px-2 py-1 text-[11px] font-medium rounded border capitalize transition-colors cursor-pointer ${
-                          filtroDif === d
+                        className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                          filtroDif === nivel.id
                             ? 'bg-slate-900 text-white border-slate-900'
                             : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
-                        {d}
+                        {nivel.label}
                       </button>
                     ))}
                   </div>
+                  <label className="block">
+                    <span className="sr-only">Filtrar por modalidad</span>
+                    <select
+                      value={filtroMod}
+                      onChange={(e) => {
+                        setFiltroMod(e.target.value as 'todos' | ModalidadActividad);
+                        setEjercicioIdx(0);
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    >
+                      <option value="todos">Todas las modalidades</option>
+                      {MODALIDADES_ACTIVIDAD.map((mod) => (
+                        <option key={mod.id} value={mod.id}>
+                          {mod.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
 
                 <div className="max-h-[540px] overflow-y-auto divide-y divide-slate-100">
@@ -1021,6 +1064,14 @@ export default function App() {
                   ) : (
                     bancoFiltrado.map((ej, idx) => {
                       const active = idx === safeIdx;
+                      const difLabel =
+                        ej.control_dominio && ej.control_dominio.tipo !== 'valido'
+                          ? 'Dominio'
+                          : NIVELES_DIFICULTAD.find((n) => n.id === ej.dificultad)?.label ??
+                            ej.dificultad;
+                      const modCorto = ej.modalidad
+                        ? MODALIDADES_ACTIVIDAD.find((m) => m.id === ej.modalidad)?.corto ?? ''
+                        : '';
                       return (
                         <button
                           key={ej.id}
@@ -1030,10 +1081,11 @@ export default function App() {
                             active ? 'bg-slate-900 text-white' : 'hover:bg-slate-50 text-slate-900'
                           }`}
                         >
-                          <div className={`flex items-center justify-between text-[11px] ${active ? 'text-slate-300' : 'text-slate-500'}`}>
+                          <div className={`flex items-center justify-between gap-2 text-[11px] ${active ? 'text-slate-300' : 'text-slate-500'}`}>
                             <span className="font-mono font-semibold tabular-nums">{ej.id}</span>
-                            <span className="capitalize">
-                              {ej.control_dominio && ej.control_dominio.tipo !== 'valido' ? 'Dominio' : ej.dificultad}
+                            <span className="truncate">
+                              {difLabel}
+                              {modCorto ? ` · ${modCorto}` : ''}
                             </span>
                           </div>
                           <div className="text-xs font-medium mt-0.5 truncate">{ej.bloque}</div>

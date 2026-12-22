@@ -1,6 +1,11 @@
 import { obtenerBancoCompleto, verificarReduccionExacta } from '../data/bankGenerator';
 import { ExactFrac } from '../math/exactEngine';
-import type { HallazgoAuditoria, ReporteAuditoria } from '../types/contract';
+import {
+  MODALIDADES_ACTIVIDAD,
+  NIVELES_DIFICULTAD,
+  type HallazgoAuditoria,
+  type ReporteAuditoria,
+} from '../types/contract';
 
 /**
  * Auditoría interna exclusiva del área docente.
@@ -178,11 +183,55 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
     });
   }
 
+  const nivelesCubiertos = new Map<string, number>();
+  const modalidadesCubiertas = new Map<string, number>();
+  let conContexto = 0;
+  let conPista = 0;
+  let conReflexion = 0;
+  let conAlternativo = 0;
+  let totalPasos = 0;
+
+  for (const ej of banco) {
+    nivelesCubiertos.set(ej.dificultad, (nivelesCubiertos.get(ej.dificultad) ?? 0) + 1);
+    if (ej.modalidad) {
+      modalidadesCubiertas.set(ej.modalidad, (modalidadesCubiertas.get(ej.modalidad) ?? 0) + 1);
+    }
+    if (ej.contexto) conContexto++;
+    if (ej.pista) conPista++;
+    if (ej.reflexion_final) conReflexion++;
+    if (ej.pasos.some((p) => Boolean(p.camino_alternativo))) conAlternativo++;
+    totalPasos += ej.pasos.length;
+  }
+
+  const resumenNiveles = NIVELES_DIFICULTAD.map(
+    (n) => `${n.label}: ${nivelesCubiertos.get(n.id) ?? 0}`
+  ).join(' · ');
+
+  hallazgos.push({
+    severidad: NIVELES_DIFICULTAD.every((n) => (nivelesCubiertos.get(n.id) ?? 0) > 0) ? 'ok' : 'aviso',
+    ambito: 'estructura',
+    idReferencia: 'Cobertura de 5 niveles',
+    mensaje: resumenNiveles,
+  });
+
+  hallazgos.push({
+    severidad:
+      MODALIDADES_ACTIVIDAD.every((m) => (modalidadesCubiertas.get(m.id) ?? 0) > 0)
+        ? 'ok'
+        : 'aviso',
+    ambito: 'estructura',
+    idReferencia: `Modalidades (${modalidadesCubiertas.size}/${MODALIDADES_ACTIVIDAD.length})`,
+    mensaje: `Contexto: ${conContexto} · Pista: ${conPista} · Reflexión final: ${conReflexion} · Camino alternativo: ${conAlternativo} · Media de pasos: ${(totalPasos / Math.max(1, banco.length)).toFixed(2)}.`,
+  });
+
   hallazgos.push({
     severidad: 'ok',
     ambito: 'barreras_lomloe',
     idReferencia: 'Barreras RD 157/2022 y RD 217/2022',
-    mensaje: '0 infracciones curriculares entre 6.º Primaria, 1.º–3.º ESO, 4.º Mat. A y 4.º Mat. B.',
+    mensaje:
+      hallazgos.filter((h) => h.ambito === 'barreras_lomloe' && h.severidad === 'error').length === 0
+        ? '0 infracciones curriculares entre 6.º Primaria, 1.º–3.º ESO, 4.º Mat. A y 4.º Mat. B.'
+        : 'Revisar las infracciones curriculares detectadas más arriba.',
   });
 
   if (casosDominioDetectados > 0) {
@@ -191,7 +240,7 @@ export function ejecutarAuditoriaAdversarial(): ReporteAuditoria {
       severidad: 'aviso',
       ambito: 'dominio',
       idReferencia: `${casosDominioDetectados} casos curados`,
-      mensaje: 'Casos didácticos fuera de dominio real (división por 0, √(-16), log₂(-8), log(0)) etiquetados para control en SymPy.',
+      mensaje: 'Casos didácticos fuera de dominio real (división por 0, √(-16), log₂(-8), log(0), log₁(5)) etiquetados para control en SymPy.',
     });
   }
 

@@ -1,7 +1,8 @@
 /**
  * Generador determinista de alta densidad — Sergio S. Edu (LOMLOE).
- * Cubre 6.º Primaria→1.º ESO (40), 1.º ESO (100), 2.º ESO (100),
- * 3.º ESO (100), 4.º ESO Mat. A (80) y 4.º ESO Mat. B (100) = 520 ejercicios.
+ * Cubre 6.º Primaria→1.º ESO (71), 1.º ESO (127), 2.º ESO (132),
+ * 3.º ESO (131), 4.º ESO Mat. A (111) y 4.º ESO Mat. B (127) = 699 ejercicios
+ * (520 base preservados + 179 curados de profundización).
  * Respeta estrictamente las barreras curriculares de RD 157/2022 y RD 217/2022.
  */
 
@@ -22,12 +23,16 @@ import type {
   BancoExportadoJSON,
   CursoESO,
   EjercicioCombinado,
+  ModalidadActividad,
+  NivelDificultad,
   PasoResolucion,
 } from '../types/contract';
+import { obtenerTodaProfundizacion } from './deepExercises';
 
 export const SEMILLA_BASE = 20260419;
 
-export const OBJETIVOS_POR_CURSO: Record<CursoESO, number> = {
+/** Límites del generador base para conservar intactos los 520 ejercicios originales. */
+const LIMITES_GENERADOR_BASE: Record<CursoESO, number> = {
   primaria6: 40,
   '1eso': 100,
   '2eso': 100,
@@ -36,15 +41,48 @@ export const OBJETIVOS_POR_CURSO: Record<CursoESO, number> = {
   '4eso_b': 100,
 };
 
+/** Totales reales por curso (base + profundización curada). */
+export const OBJETIVOS_POR_CURSO: Record<CursoESO, number> = {
+  primaria6: 71,
+  '1eso': 127,
+  '2eso': 132,
+  '3eso': 131,
+  '4eso_a': 111,
+  '4eso_b': 127,
+};
+
 function pad3(n: number): string {
   return String(n).padStart(3, '0');
 }
 
+type DificultadLegacy = NivelDificultad | 'medio' | 'trampa';
+
 function finalizeExercise(
-  base: Omit<EjercicioCombinado, 'pasos_latex' | 'semilla'>
+  base: Omit<EjercicioCombinado, 'pasos_latex' | 'semilla' | 'dificultad'> & {
+    dificultad: DificultadLegacy;
+  }
 ): EjercicioCombinado {
+  const esTrampaLegacy = base.dificultad === 'trampa';
+  const dificultad: NivelDificultad =
+    base.dificultad === 'medio' || base.dificultad === 'trampa'
+      ? 'intermedio'
+      : base.dificultad;
+  const tieneControlDominio = Boolean(
+    base.control_dominio && base.control_dominio.tipo !== 'valido'
+  );
+  const modalidad: ModalidadActividad =
+    base.modalidad ??
+    (esTrampaLegacy || tieneControlDominio
+      ? 'deteccion_error'
+      : base.pasos.length >= 3
+      ? 'multipaso'
+      : 'aplicacion_directa');
+
   return {
     ...base,
+    dificultad,
+    modalidad,
+    ...(esTrampaLegacy || base.es_trampa ? { es_trampa: true } : {}),
     pasos_latex: base.pasos.map((p) => p.expresion_latex),
     semilla: SEMILLA_BASE,
   };
@@ -110,7 +148,7 @@ function generarPrimaria6(): EjercicioCombinado[] {
     })
   );
 
-  while (out.length < OBJETIVOS_POR_CURSO.primaria6) {
+  while (out.length < LIMITES_GENERADOR_BASE.primaria6) {
     const t = (idx - 1) % 3;
     if (t === 0) {
       // a - b*(c+d) + k*m : m  (todo en N >= 0)
@@ -222,7 +260,7 @@ function generar1ESO(): EjercicioCombinado[] {
   const out: EjercicioCombinado[] = [];
   let idx = 1;
 
-  const curados: Array<Omit<EjercicioCombinado, 'id' | 'pasos_latex' | 'semilla'>> = [
+  const curados: Array<Omit<EjercicioCombinado, 'id' | 'pasos_latex' | 'semilla' | 'dificultad'> & { dificultad: DificultadLegacy }> = [
     {
       curso: '1eso',
       dificultad: 'basico',
@@ -313,7 +351,7 @@ function generar1ESO(): EjercicioCombinado[] {
 
   const cuadrados = [4, 9, 16, 25, 36, 49, 64, 81];
 
-  while (out.length < OBJETIVOS_POR_CURSO['1eso']) {
+  while (out.length < LIMITES_GENERADOR_BASE['1eso']) {
     const t = (idx - 1) % 4;
     if (t === 0) {
       // (-a) + (+b) - (-c)*(-d)
@@ -457,7 +495,7 @@ function generar2ESO(): EjercicioCombinado[] {
   const out: EjercicioCombinado[] = [];
   let idx = 1;
 
-  const curados: Array<Omit<EjercicioCombinado, 'id' | 'pasos_latex' | 'semilla'>> = [
+  const curados: Array<Omit<EjercicioCombinado, 'id' | 'pasos_latex' | 'semilla' | 'dificultad'> & { dificultad: DificultadLegacy }> = [
     {
       curso: '2eso',
       dificultad: 'medio',
@@ -542,7 +580,7 @@ function generar2ESO(): EjercicioCombinado[] {
 
   curados.forEach((c) => out.push(finalizeExercise({ ...c, id: `2ESO-${pad3(idx++)}` })));
 
-  while (out.length < OBJETIVOS_POR_CURSO['2eso']) {
+  while (out.length < LIMITES_GENERADOR_BASE['2eso']) {
     const t = (idx - 1) % 4;
     if (t === 0) {
       // a/b - c/d * (e/f - g/h)
@@ -688,7 +726,7 @@ function generar3ESO(): EjercicioCombinado[] {
   const out: EjercicioCombinado[] = [];
   let idx = 1;
 
-  const curados: Array<Omit<EjercicioCombinado, 'id' | 'pasos_latex' | 'semilla'>> = [
+  const curados: Array<Omit<EjercicioCombinado, 'id' | 'pasos_latex' | 'semilla' | 'dificultad'> & { dificultad: DificultadLegacy }> = [
     {
       curso: '3eso',
       dificultad: 'medio',
@@ -751,7 +789,7 @@ function generar3ESO(): EjercicioCombinado[] {
   curados.forEach((c) => out.push(finalizeExercise({ ...c, id: `3ESO-${pad3(idx++)}` })));
 
   const radBases = [2, 3, 5, 6, 7];
-  while (out.length < OBJETIVOS_POR_CURSO['3eso']) {
+  while (out.length < LIMITES_GENERADOR_BASE['3eso']) {
     const t = (idx - 1) % 3;
     if (t === 0) {
       // Radicales semejantes
@@ -881,7 +919,7 @@ function generar4ESOA(): EjercicioCombinado[] {
     })
   );
 
-  while (out.length < OBJETIVOS_POR_CURSO['4eso_a']) {
+  while (out.length < LIMITES_GENERADOR_BASE['4eso_a']) {
     const t = (idx - 1) % 3;
     if (t === 0) {
       // Porcentajes encadenados: C * (1+p/100) * (1-q/100)
@@ -983,7 +1021,7 @@ function generar4ESOB(): EjercicioCombinado[] {
   const out: EjercicioCombinado[] = [];
   let idx = 1;
 
-  const curados: Array<Omit<EjercicioCombinado, 'id' | 'pasos_latex' | 'semilla'>> = [
+  const curados: Array<Omit<EjercicioCombinado, 'id' | 'pasos_latex' | 'semilla' | 'dificultad'> & { dificultad: DificultadLegacy }> = [
     {
       curso: '4eso_b',
       dificultad: 'avanzado',
@@ -1070,7 +1108,7 @@ function generar4ESOB(): EjercicioCombinado[] {
 
   curados.forEach((c) => out.push(finalizeExercise({ ...c, id: `4B-${pad3(idx++)}` })));
 
-  while (out.length < OBJETIVOS_POR_CURSO['4eso_b']) {
+  while (out.length < LIMITES_GENERADOR_BASE['4eso_b']) {
     const t = (idx - 1) % 4;
     if (t === 0) {
       // Racionalización de monomio a / (b√p)
@@ -1222,6 +1260,7 @@ export function obtenerBancoCompleto(): EjercicioCombinado[] {
     ...generar3ESO(),
     ...generar4ESOA(),
     ...generar4ESOB(),
+    ...obtenerTodaProfundizacion(),
   ];
   return cachedBanco;
 }
