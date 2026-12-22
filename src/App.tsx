@@ -75,6 +75,10 @@ export default function App() {
     cargaInicial.rawPreservado
   );
   const [storageError, setStorageError] = useState<string | null>(cargaInicial.error ?? null);
+  const [borradorNuevoIntento, setBorradorNuevoIntento] = useState<{
+    rondaId: string;
+    ejercicioId: string;
+  } | null>(null);
   const sesion = useMemo(() => proyectarASesionV2(progresoV3), [progresoV3]);
   const rondaActiva = useMemo(() => obtenerRondaActiva(progresoV3), [progresoV3]);
 
@@ -109,6 +113,7 @@ export default function App() {
     setBusqueda('');
     setFiltroDif('todos');
     setFiltroMod('todos');
+    setBorradorNuevoIntento(null);
   };
 
   const irAPaginaCurso = (nuevoCurso: CursoESO) => {
@@ -161,6 +166,12 @@ export default function App() {
     [progresoV3, ejercicioActual]
   );
 
+  const nuevoIntentoPendiente =
+    borradorNuevoIntento !== null &&
+    ejercicioActual !== null &&
+    borradorNuevoIntento.rondaId === progresoV3.ronda_activa_id &&
+    borradorNuevoIntento.ejercicioId === ejercicioActual.id;
+
   const handleEvaluar = (
     pasoOrden: number,
     acierto: boolean,
@@ -168,11 +179,18 @@ export default function App() {
   ) => {
     if (!ejercicioActual) return;
     let actual = progresoRef.current;
-    let res = obtenerUltimaResolucionEjercicio(
-      actual,
-      ejercicioActual.id,
-      actual.ronda_activa_id
-    );
+    const debeCrearNueva =
+      borradorNuevoIntento !== null &&
+      borradorNuevoIntento.rondaId === actual.ronda_activa_id &&
+      borradorNuevoIntento.ejercicioId === ejercicioActual.id;
+
+    let res = debeCrearNueva
+      ? null
+      : obtenerUltimaResolucionEjercicio(
+          actual,
+          ejercicioActual.id,
+          actual.ronda_activa_id
+        );
     if (!res) {
       const iniciada = iniciarResolucion(actual, {
         ejercicioId: ejercicioActual.id,
@@ -189,27 +207,33 @@ export default function App() {
       categoria,
       acierto,
     });
+    if (debeCrearNueva) {
+      setBorradorNuevoIntento(null);
+    }
     aplicarProgreso(evaluada.progreso);
   };
 
   const handleIniciarNuevaResolucion = () => {
     if (!ejercicioActual) return;
-    const actual = progresoRef.current;
-    const iniciada = iniciarResolucion(actual, {
+    // No crear ni persistir una resolución vacía todavía: esperar a la primera evaluación.
+    setBorradorNuevoIntento({
+      rondaId: progresoRef.current.ronda_activa_id,
       ejercicioId: ejercicioActual.id,
-      curso: ejercicioActual.curso,
-      pasosEsperados: Math.max(1, ejercicioActual.pasos.length),
-      rondaId: actual.ronda_activa_id,
     });
-    aplicarProgreso(iniciada.progreso);
+  };
+
+  const handleCancelarNuevoIntento = () => {
+    setBorradorNuevoIntento(null);
   };
 
   const handleCrearRonda = (nombre: string) => {
+    setBorradorNuevoIntento(null);
     const creada = agregarRonda(progresoRef.current, nombre, { activar: true });
     aplicarProgreso(creada.progreso);
   };
 
   const handleSeleccionarRonda = (rondaId: string) => {
+    setBorradorNuevoIntento(null);
     const actualizado = seleccionarRondaActiva(progresoRef.current, rondaId);
     aplicarProgreso(actualizado);
   };
@@ -218,6 +242,7 @@ export default function App() {
     const reinicio = reiniciarProgresoV3();
     progresoRef.current = reinicio.progreso;
     setProgresoV3(reinicio.progreso);
+    setBorradorNuevoIntento(null);
     setRawPreservado(undefined);
     setStorageError(reinicio.resultado.ok ? null : reinicio.resultado.error ?? null);
   };
@@ -1220,10 +1245,13 @@ export default function App() {
                     onEvaluar={handleEvaluar}
                     hasPrevEjercicio={safeIdx > 0}
                     hasNextEjercicio={safeIdx < bancoFiltrado.length - 1}
+                    rondaActivaId={progresoV3.ronda_activa_id}
                     nombreRondaActiva={rondaActiva.nombre}
                     resolucionActual={resolucionActual}
                     estadoEjercicio={estadoEjercicioActual}
+                    nuevoIntentoPendiente={nuevoIntentoPendiente}
                     onIniciarNuevaResolucion={handleIniciarNuevaResolucion}
+                    onCancelarNuevoIntento={handleCancelarNuevoIntento}
                   />
                 ) : (
                   <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">

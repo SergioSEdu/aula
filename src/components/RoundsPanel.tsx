@@ -191,7 +191,7 @@ export function RoundsPanel({
                       <div className="text-sm font-semibold text-slate-900">
                         {m.ejercicios_iniciados}
                       </div>
-                      <div className="text-[10px] text-slate-500">Iniciados</div>
+                      <div className="text-[10px] text-slate-500">Ejercicios</div>
                     </div>
                     <div className="bg-white border border-slate-200 rounded px-2 py-1.5">
                       <div className="text-sm font-semibold text-emerald-800">
@@ -207,16 +207,26 @@ export function RoundsPanel({
                     </div>
                   </div>
                   <div className="text-[11px] text-slate-600 tabular-nums">
-                    {m.ejercicios_en_curso > 0 && `${m.ejercicios_en_curso} en curso · `}
-                    {m.evaluaciones_pasos} {m.evaluaciones_pasos === 1 ? 'evaluación de paso' : 'evaluaciones de paso'}
+                    {m.ejercicios_en_curso > 0 && `${m.ejercicios_en_curso} ej. en curso · `}
+                    {m.resoluciones_totales}{' '}
+                    {m.resoluciones_totales === 1 ? 'resolución' : 'resoluciones'} (
+                    {m.resoluciones_correctas}✓ / {m.resoluciones_incorrectas}✗
+                    {m.resoluciones_en_curso > 0 ? ` / ${m.resoluciones_en_curso} en curso` : ''})
+                  </div>
+                  <div className="text-[11px] text-slate-500 tabular-nums">
+                    {m.evaluaciones_pasos}{' '}
+                    {m.evaluaciones_pasos === 1 ? 'evaluación de paso' : 'evaluaciones de paso'}
+                    {m.correcciones_pasos > 0 && ` · ${m.correcciones_pasos} ${m.correcciones_pasos === 1 ? 'corrección' : 'correcciones'}`}
                   </div>
                   {(m.evaluaciones_historicas_count > 0 || m.tiene_legado_agregado) && (
                     <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-200/80">
-                      Datos históricos sin resolución:{' '}
+                      Datos históricos heredados (sin ronda/resolución):{' '}
                       {m.tiene_legado_agregado
-                        ? `${m.legado_respuestas} respuestas heredadas de v2`
+                        ? `${m.legado_respuestas} respuestas de v2`
                         : `${m.evaluaciones_historicas_count} evaluaciones`}
-                      . No se suman como ejercicios.
+                      {m.ultima_actividad_legado &&
+                        ` · Fecha legado: ${formatearFecha(m.ultima_actividad_legado)}`}
+                      . No se suman como ejercicios ni resoluciones.
                     </div>
                   )}
                 </div>
@@ -249,7 +259,7 @@ export function RoundsPanel({
               Comparar resultados
             </h3>
             <p className="text-xs text-slate-600 mt-0.5">
-              Los porcentajes de éxito se calculan sobre ejercicios completados (correctos + incorrectos), separados del número de evaluaciones por paso.
+              Se separan los <strong>ejercicios únicos</strong> (según su última resolución), las <strong>resoluciones</strong> (todos los intentos iniciados con al menos un paso evaluado), el <strong>rendimiento actual</strong> por paso y el <strong>historial bruto</strong> con correcciones.
             </p>
           </div>
 
@@ -292,18 +302,36 @@ export function RoundsPanel({
         )}
 
         {comparacion && (
-          <div className="space-y-4">
-            {comparacion.denominadores_distintos && (
-              <div className="p-3 rounded-lg bg-amber-50/80 border border-amber-200 text-xs text-amber-950">
-                <strong>Denominadores distintos:</strong> Ronda A tiene{' '}
-                <span className="tabular-nums font-semibold">
-                  {comparacion.rondaA.ejercicios_completados}
-                </span>{' '}
-                ejercicios completados y Ronda B tiene{' '}
-                <span className="tabular-nums font-semibold">
-                  {comparacion.rondaB.ejercicios_completados}
-                </span>
-                . Interpreta la variación porcentual teniendo en cuenta el tamaño de cada muestra.
+          <div className="space-y-5">
+            {(comparacion.denominadores_distintos ||
+              comparacion.denominadores_resoluciones_distintos) && (
+              <div className="p-3 rounded-lg bg-amber-50/80 border border-amber-200 text-xs text-amber-950 space-y-1">
+                {comparacion.denominadores_distintos && (
+                  <div>
+                    <strong>Denominadores distintos (ejercicios únicos):</strong> Ronda A tiene{' '}
+                    <span className="tabular-nums font-semibold">
+                      {comparacion.rondaA.ejercicios_completados}
+                    </span>{' '}
+                    completados y Ronda B tiene{' '}
+                    <span className="tabular-nums font-semibold">
+                      {comparacion.rondaB.ejercicios_completados}
+                    </span>
+                    .
+                  </div>
+                )}
+                {comparacion.denominadores_resoluciones_distintos && (
+                  <div>
+                    <strong>Denominadores distintos (resoluciones):</strong> Ronda A tiene{' '}
+                    <span className="tabular-nums font-semibold">
+                      {comparacion.rondaA.resoluciones_completadas}
+                    </span>{' '}
+                    completadas y Ronda B tiene{' '}
+                    <span className="tabular-nums font-semibold">
+                      {comparacion.rondaB.resoluciones_completadas}
+                    </span>
+                    .
+                  </div>
+                )}
               </div>
             )}
 
@@ -312,13 +340,14 @@ export function RoundsPanel({
               <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
                 {comparacion.rondaA.resoluciones_totales === 0 &&
                 comparacion.rondaB.resoluciones_totales === 0
-                  ? 'Ninguna de las dos rondas seleccionadas tiene resoluciones registradas todavía. Evalúa los pasos de un ejercicio para empezar a medir tu evolución.'
+                  ? 'Ninguna de las dos rondas seleccionadas tiene resoluciones con pasos evaluados todavía.'
                   : comparacion.rondaA.resoluciones_totales === 0
-                  ? `«${comparacion.rondaA.nombre}» aún no tiene resoluciones de ejercicios registradas.`
-                  : `«${comparacion.rondaB.nombre}» aún no tiene resoluciones de ejercicios registradas.`}
+                  ? `«${comparacion.rondaA.nombre}» aún no tiene resoluciones con pasos evaluados.`
+                  : `«${comparacion.rondaB.nombre}» aún no tiene resoluciones con pasos evaluados.`}
               </div>
             )}
 
+            {/* Tabla 1: Ejercicios únicos vs Resoluciones */}
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
@@ -334,6 +363,11 @@ export function RoundsPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 tabular-nums">
+                  <tr className="bg-slate-50/50">
+                    <td colSpan={4} className="py-1.5 px-3 text-[11px] font-semibold text-slate-600">
+                      Ejercicios únicos (última resolución de cada ejercicio)
+                    </td>
+                  </tr>
                   <tr>
                     <td className="py-2 px-3 font-medium text-slate-800">Ejercicios iniciados</td>
                     <td className="py-2 px-3 text-right">{comparacion.rondaA.ejercicios_iniciados}</td>
@@ -351,37 +385,20 @@ export function RoundsPanel({
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2 px-3 font-medium text-slate-800">Ejercicios correctos</td>
-                    <td className="py-2 px-3 text-right">{comparacion.rondaA.ejercicios_correctos}</td>
-                    <td className="py-2 px-3 text-right">{comparacion.rondaB.ejercicios_correctos}</td>
-                    <td className={`py-2 px-3 text-right ${claseDelta(comparacion.delta_ejercicios_correctos)}`}>
-                      {formatearDelta(comparacion.delta_ejercicios_correctos)}
+                    <td className="py-2 px-3 font-medium text-slate-800">Ejercicios correctos / incorrectos / en curso</td>
+                    <td className="py-2 px-3 text-right">
+                      {comparacion.rondaA.ejercicios_correctos}✓ / {comparacion.rondaA.ejercicios_incorrectos}✗ / {comparacion.rondaA.ejercicios_en_curso}
                     </td>
-                  </tr>
-                  <tr>
-                    <td className="py-2 px-3 font-medium text-slate-800">Ejercicios incorrectos</td>
-                    <td className="py-2 px-3 text-right">{comparacion.rondaA.ejercicios_incorrectos}</td>
-                    <td className="py-2 px-3 text-right">{comparacion.rondaB.ejercicios_incorrectos}</td>
-                    <td
-                      className={`py-2 px-3 text-right ${claseDelta(
-                        comparacion.delta_ejercicios_incorrectos,
-                        true
-                      )}`}
-                    >
-                      {formatearDelta(comparacion.delta_ejercicios_incorrectos)}
+                    <td className="py-2 px-3 text-right">
+                      {comparacion.rondaB.ejercicios_correctos}✓ / {comparacion.rondaB.ejercicios_incorrectos}✗ / {comparacion.rondaB.ejercicios_en_curso}
                     </td>
-                  </tr>
-                  <tr>
-                    <td className="py-2 px-3 font-medium text-slate-800">Ejercicios en curso</td>
-                    <td className="py-2 px-3 text-right">{comparacion.rondaA.ejercicios_en_curso}</td>
-                    <td className="py-2 px-3 text-right">{comparacion.rondaB.ejercicios_en_curso}</td>
                     <td className="py-2 px-3 text-right text-slate-600">
-                      {formatearDelta(comparacion.delta_ejercicios_en_curso)}
+                      {formatearDelta(comparacion.delta_ejercicios_correctos)}✓ / {formatearDelta(comparacion.delta_ejercicios_incorrectos)}✗
                     </td>
                   </tr>
                   <tr className="bg-slate-50/70">
                     <td className="py-2 px-3 font-semibold text-slate-900">
-                      % éxito (sobre completados)
+                      % éxito ejercicios completados
                     </td>
                     <td className="py-2 px-3 text-right font-semibold text-slate-900">
                       {comparacion.rondaA.porcentaje_exito_completados === null
@@ -397,27 +414,118 @@ export function RoundsPanel({
                       {formatearDelta(comparacion.delta_porcentaje_exito, ' pp')}
                     </td>
                   </tr>
+
+                  <tr className="bg-slate-50/50">
+                    <td colSpan={4} className="py-1.5 px-3 text-[11px] font-semibold text-slate-600">
+                      Resoluciones (intentos con al menos un paso evaluado)
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 font-medium text-slate-800">Resoluciones totales / completadas</td>
+                    <td className="py-2 px-3 text-right">
+                      {comparacion.rondaA.resoluciones_totales} / {comparacion.rondaA.resoluciones_completadas}
+                    </td>
+                    <td className="py-2 px-3 text-right">
+                      {comparacion.rondaB.resoluciones_totales} / {comparacion.rondaB.resoluciones_completadas}
+                    </td>
+                    <td className="py-2 px-3 text-right text-slate-600">
+                      {formatearDelta(comparacion.delta_resoluciones_totales)} / {formatearDelta(comparacion.delta_resoluciones_completadas)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 font-medium text-slate-800">Resoluciones correctas / incorrectas / en curso</td>
+                    <td className="py-2 px-3 text-right">
+                      {comparacion.rondaA.resoluciones_correctas}✓ / {comparacion.rondaA.resoluciones_incorrectas}✗ / {comparacion.rondaA.resoluciones_en_curso}
+                    </td>
+                    <td className="py-2 px-3 text-right">
+                      {comparacion.rondaB.resoluciones_correctas}✓ / {comparacion.rondaB.resoluciones_incorrectas}✗ / {comparacion.rondaB.resoluciones_en_curso}
+                    </td>
+                    <td className="py-2 px-3 text-right text-slate-600">
+                      {formatearDelta(comparacion.delta_resoluciones_correctas)}✓ / {formatearDelta(comparacion.delta_resoluciones_incorrectas)}✗
+                    </td>
+                  </tr>
+                  <tr className="bg-slate-50/70">
+                    <td className="py-2 px-3 font-semibold text-slate-900">
+                      % éxito resoluciones completadas
+                    </td>
+                    <td className="py-2 px-3 text-right font-semibold text-slate-900">
+                      {comparacion.rondaA.porcentaje_exito_resoluciones === null
+                        ? '—'
+                        : `${comparacion.rondaA.porcentaje_exito_resoluciones} % (${comparacion.rondaA.resoluciones_correctas}/${comparacion.rondaA.resoluciones_completadas})`}
+                    </td>
+                    <td className="py-2 px-3 text-right font-semibold text-slate-900">
+                      {comparacion.rondaB.porcentaje_exito_resoluciones === null
+                        ? '—'
+                        : `${comparacion.rondaB.porcentaje_exito_resoluciones} % (${comparacion.rondaB.resoluciones_correctas}/${comparacion.rondaB.resoluciones_completadas})`}
+                    </td>
+                    <td className={`py-2 px-3 text-right ${claseDelta(comparacion.delta_porcentaje_exito_resoluciones)}`}>
+                      {formatearDelta(comparacion.delta_porcentaje_exito_resoluciones, ' pp')}
+                    </td>
+                  </tr>
+
+                  <tr className="bg-slate-50/50">
+                    <td colSpan={4} className="py-1.5 px-3 text-[11px] font-semibold text-slate-600">
+                      Pasos evaluados y correcciones
+                    </td>
+                  </tr>
                   <tr>
                     <td className="py-2 px-3 font-medium text-slate-700">
-                      Evaluaciones por paso (incluye correcciones)
+                      Rendimiento actual (último evento por paso)
                     </td>
                     <td className="py-2 px-3 text-right text-slate-700">
-                      {comparacion.rondaA.evaluaciones_pasos}
+                      {comparacion.rondaA.porcentaje_actual_pasos === null
+                        ? '—'
+                        : `${comparacion.rondaA.porcentaje_actual_pasos} % (${comparacion.rondaA.pasos_actuales_aciertos}/${comparacion.rondaA.pasos_actuales_total})`}
                     </td>
                     <td className="py-2 px-3 text-right text-slate-700">
-                      {comparacion.rondaB.evaluaciones_pasos}
+                      {comparacion.rondaB.porcentaje_actual_pasos === null
+                        ? '—'
+                        : `${comparacion.rondaB.porcentaje_actual_pasos} % (${comparacion.rondaB.pasos_actuales_aciertos}/${comparacion.rondaB.pasos_actuales_total})`}
+                    </td>
+                    <td className={`py-2 px-3 text-right ${claseDelta(comparacion.delta_porcentaje_actual_pasos)}`}>
+                      {formatearDelta(comparacion.delta_porcentaje_actual_pasos, ' pp')}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 font-medium text-slate-700">
+                      Historial bruto (todos los eventos)
+                    </td>
+                    <td className="py-2 px-3 text-right text-slate-700">
+                      {comparacion.rondaA.porcentaje_historico_pasos === null
+                        ? '—'
+                        : `${comparacion.rondaA.porcentaje_historico_pasos} % (${comparacion.rondaA.aciertos_pasos}/${comparacion.rondaA.evaluaciones_pasos})`}
+                    </td>
+                    <td className="py-2 px-3 text-right text-slate-700">
+                      {comparacion.rondaB.porcentaje_historico_pasos === null
+                        ? '—'
+                        : `${comparacion.rondaB.porcentaje_historico_pasos} % (${comparacion.rondaB.aciertos_pasos}/${comparacion.rondaB.evaluaciones_pasos})`}
+                    </td>
+                    <td className={`py-2 px-3 text-right ${claseDelta(comparacion.delta_porcentaje_historico_pasos)}`}>
+                      {formatearDelta(comparacion.delta_porcentaje_historico_pasos, ' pp')}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-3 font-medium text-slate-700">
+                      Correcciones / reevaluaciones de pasos
+                    </td>
+                    <td className="py-2 px-3 text-right text-slate-700">
+                      {comparacion.rondaA.correcciones_pasos}
+                    </td>
+                    <td className="py-2 px-3 text-right text-slate-700">
+                      {comparacion.rondaB.correcciones_pasos}
                     </td>
                     <td className="py-2 px-3 text-right text-slate-500">
-                      {formatearDelta(comparacion.delta_evaluaciones_pasos)}
+                      {formatearDelta(comparacion.delta_correcciones_pasos)}
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
 
+            {/* Tabla 2: Rendimiento actual por categoría */}
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-700">
-                Desglose por categoría (evaluaciones de pasos dentro de resoluciones)
+              <div className="text-xs font-semibold text-slate-800">
+                Rendimiento actual por categoría (última evaluación de cada paso — no cuenta fallos corregidos)
               </div>
               <div className="overflow-x-auto border border-slate-200 rounded-lg">
                 <table className="w-full text-left border-collapse text-xs">
@@ -430,7 +538,52 @@ export function RoundsPanel({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 tabular-nums">
-                    {comparacion.por_categoria.map((fila) => {
+                    {comparacion.por_categoria_actual.map((fila) => {
+                      const label =
+                        CATEGORIAS_ERROR.find((c) => c.id === fila.categoria)?.label ??
+                        fila.categoria;
+                      return (
+                        <tr key={fila.categoria}>
+                          <td className="py-2 px-3 font-medium text-slate-800">{label}</td>
+                          <td className="py-2 px-3 text-right text-slate-700">
+                            {fila.total_a === 0
+                              ? '—'
+                              : `${fila.aciertos_a}/${fila.total_a} (${fila.porcentaje_a} %)`}
+                          </td>
+                          <td className="py-2 px-3 text-right text-slate-700">
+                            {fila.total_b === 0
+                              ? '—'
+                              : `${fila.aciertos_b}/${fila.total_b} (${fila.porcentaje_b} %)`}
+                          </td>
+                          <td className={`py-2 px-3 text-right ${claseDelta(fila.delta_porcentaje)}`}>
+                            {formatearDelta(fila.delta_porcentaje, ' pp')}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Tabla 3: Historial bruto por categoría + correcciones */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-800">
+                Historial bruto por categoría (incluye todos los eventos y fallos corregidos)
+              </div>
+              <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                      <th className="py-2.5 px-3 min-w-[180px]">Categoría</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Ronda A</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Ronda B</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Correcciones (A / B)</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Dif. histórica</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 tabular-nums">
+                    {comparacion.por_categoria_historial.map((fila) => {
                       const label =
                         CATEGORIAS_ERROR.find((c) => c.id === fila.categoria)?.label ??
                         fila.categoria;
@@ -446,6 +599,9 @@ export function RoundsPanel({
                             {fila.total_b === 0
                               ? '—'
                               : `${fila.aciertos_b}✓ / ${fila.fallos_b}✗ (${fila.porcentaje_b} %)`}
+                          </td>
+                          <td className="py-2 px-3 text-right text-slate-600">
+                            {fila.correcciones_a ?? 0} / {fila.correcciones_b ?? 0}
                           </td>
                           <td className={`py-2 px-3 text-right ${claseDelta(fila.delta_porcentaje)}`}>
                             {formatearDelta(fila.delta_porcentaje, ' pp')}

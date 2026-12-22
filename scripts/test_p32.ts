@@ -1,0 +1,384 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  type CategoriaErrorId,
+  type SesionMapaCalor,
+} from '../src/types/contract';
+import {
+  PROGRESO_STORAGE_KEY,
+  RONDA_INICIAL_ID,
+  agregarRonda,
+  calcularEstadoEjercicio,
+  calcularMatrizYTotales,
+  calcularMetricasRonda,
+  cargarProgresoV3,
+  compararRondas,
+  crearMatrizVacia,
+  crearProgresoV3Vacio,
+  exportarProgresoJSON,
+  guardarProgresoV3,
+  importarProgresoJSON,
+  iniciarResolucion,
+  migrarV2AV3,
+  obtenerHistorialPaso,
+  obtenerUltimaActividadLegado,
+  obtenerUltimaActividadRonda,
+  obtenerUltimaResolucionEjercicio,
+  registrarEvaluacionPaso,
+  registrarEvaluacionSinResolucion,
+  seleccionarRondaActiva,
+  type StorageAdapter,
+} from '../src/utils/progressStorage';
+
+class MockStorage implements StorageAdapter {
+  public data = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.data.has(key) ? this.data.get(key)! : null;
+  }
+  setItem(key: string, value: string): void {
+    this.data.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.data.delete(key);
+  }
+}
+
+test('P3.2 — 1, 2 y 3. Caso obligatorio: 3 resoluciones del mismo ejercicio (1 incorrecta, 2 correctas)', () => {
+  let p = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
+  const addRes = (id: string, ok1: boolean, ok2: boolean, tsBase: number) => {
+    p = iniciarResolucion(p, {
+      id,
+      ejercicioId: '1ESO-001',
+      curso: '1eso',
+      pasosEsperados: 2,
+      iniciada_en: new Date(tsBase).toISOString(),
+    }).progreso;
+    p = registrarEvaluacionPaso(p, {
+      resolucionId: id,
+      pasoOrden: 1,
+      categoria: 'jerarquia',
+      acierto: ok1,
+      timestamp: new Date(tsBase + 1000).toISOString(),
+    }).progreso;
+    p = registrarEvaluacionPaso(p, {
+      resolucionId: id,
+      pasoOrden: 2,
+      categoria: 'signos',
+      acierto: ok2,
+      timestamp: new Date(tsBase + 2000).toISOString(),
+    }).progreso;
+  };
+
+  const t0 = Date.parse('2026-12-01T10:01:00.000Z');
+  addRes('r1', true, false, t0);
+  addRes('r2', true, true, t0 + 10_000);
+  addRes('r3', true, true, t0 + 20_000);
+
+  const m = calcularMetricasRonda(p, RONDA_INICIAL_ID)!;
+  // Ejercicios únicos
+  assert.equal(m.ejercicios_iniciados, 1);
+  assert.equal(m.ejercicios_completados, 1);
+  assert.equal(m.ejercicios_correctos, 1);
+  assert.equal(m.ejercicios_incorrectos, 0);
+  assert.equal(m.ejercicios_en_curso, 0);
+  assert.equal(m.porcentaje_exito_completados, 100); // 1/1
+
+  // Resoluciones
+  assert.equal(m.resoluciones_totales, 3);
+  assert.equal(m.resoluciones_completadas, 3);
+  assert.equal(m.resoluciones_correctas, 2);
+  assert.equal(m.resoluciones_incorrectas, 1);
+  assert.equal(m.resoluciones_en_curso, 0);
+  assert.equal(m.porcentaje_exito_resoluciones, 67); // 2/3
+});
+
+test('P3.2 — 4. Ejercicio repetido en dos rondas independientes mantiene métricas separadas', () => {
+  let p = crearProgresoV3Vacio({ ahora: '2026-12-01T09:00:00.000Z' });
+  p = iniciarResolucion(p, {
+    id: 'ra',
+    ejercicioId: '2ESO-010',
+    curso: '2eso',
+    pasosEsperados: 1,
+    iniciada_en: '2026-12-01T09:01:00.000Z',
+  }).progreso;
+  p = registrarEvaluacionPaso(p, {
+    resolucionId: 'ra',
+    pasoOrden: 1,
+    categoria: 'fracciones_mcm',
+    acierto: false,
+    timestamp: '2026-12-01T09:01:10.000Z',
+  }).progreso;
+
+  p = agregarRonda(p, 'Ronda 2', { id: 'ronda-2', creada_en: '2026-12-02T09:00:00.000Z' }).progreso;
+  p = iniciarResolucion(p, {
+    id: 'rb',
+    ejercicioId: '2ESO-010',
+    curso: '2eso',
+    pasosEsperados: 1,
+    iniciada_en: '2026-12-02T09:01:00.000Z',
+  }).progreso;
+  p = registrarEvaluacionPaso(p, {
+    resolucionId: 'rb',
+    pasoOrden: 1,
+    categoria: 'fracciones_mcm',
+    acierto: true,
+    timestamp: '2026-12-02T09:01:10.000Z',
+  }).progreso;
+
+  const comp = compararRondas(p, RONDA_INICIAL_ID, 'ronda-2')!;
+  assert.equal(comp.rondaA.ejercicios_incorrectos, 1);
+  assert.equal(comp.rondaB.ejercicios_correctos, 1);
+  assert.equal(comp.delta_porcentaje_exito, 100);
+  assert.equal(comp.delta_porcentaje_exito_resoluciones, 100);
+  assert.equal(comp.denominadores_distintos, false);
+  assert.equal(comp.denominadores_resoluciones_distintos, false);
+});
+
+test('P3.2 — 5, 6, 7 y 8. Cuatro pasos con categorías distintas: rendimiento actual vs historial bruto y correcciones', () => {
+  let p = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
+  p = iniciarResolucion(p, {
+    id: 'res-4',
+    ejercicioId: '4B-010',
+    curso: '4eso_b',
+    pasosEsperados: 4,
+    iniciada_en: '2026-12-01T10:00:00.000Z',
+  }).progreso;
+
+  const iniciales: Array<{ orden: number; cat: CategoriaErrorId; ok: boolean; ts: string }> = [
+    { orden: 1, cat: 'fracciones_mcm', ok: true, ts: '2026-12-01T10:01:00.000Z' },
+    { orden: 2, cat: 'notacion_radicales_log', ok: false, ts: '2026-12-01T10:02:00.000Z' },
+    { orden: 3, cat: 'jerarquia', ok: true, ts: '2026-12-01T10:03:00.000Z' },
+    { orden: 4, cat: 'potencias_raices', ok: true, ts: '2026-12-01T10:04:00.000Z' },
+  ];
+  for (const s of iniciales) {
+    p = registrarEvaluacionPaso(p, {
+      resolucionId: 'res-4',
+      pasoOrden: s.orden,
+      categoria: s.cat,
+      acierto: s.ok,
+      timestamp: s.ts,
+    }).progreso;
+  }
+
+  // Corregir radicales (paso 2) a correcto.
+  p = registrarEvaluacionPaso(p, {
+    resolucionId: 'res-4',
+    pasoOrden: 2,
+    categoria: 'notacion_radicales_log',
+    acierto: true,
+    timestamp: '2026-12-01T10:05:00.000Z',
+  }).progreso;
+
+  const m = calcularMetricasRonda(p, RONDA_INICIAL_ID)!;
+  assert.equal(m.ejercicios_correctos, 1);
+  assert.equal(m.ejercicios_incorrectos, 0);
+  assert.equal(m.resoluciones_totales, 1);
+
+  // Rendimiento actual: 4/4 = 100 %
+  assert.equal(m.pasos_actuales_aciertos, 4);
+  assert.equal(m.pasos_actuales_fallos, 0);
+  assert.equal(m.pasos_actuales_total, 4);
+  assert.equal(m.porcentaje_actual_pasos, 100);
+  assert.equal(m.por_categoria_actual.fracciones_mcm.aciertos, 1);
+  assert.equal(m.por_categoria_actual.notacion_radicales_log.aciertos, 1);
+  assert.equal(m.por_categoria_actual.notacion_radicales_log.fallos, 0);
+  assert.equal(m.por_categoria_actual.jerarquia.aciertos, 1);
+  assert.equal(m.por_categoria_actual.potencias_raices.aciertos, 1);
+
+  // Historial bruto: 4 aciertos, 1 fallo, 5 eventos, 1 corrección, 80 %
+  assert.equal(m.aciertos_pasos, 4);
+  assert.equal(m.fallos_pasos, 1);
+  assert.equal(m.evaluaciones_pasos, 5);
+  assert.equal(m.correcciones_pasos, 1);
+  assert.equal(m.porcentaje_historico_pasos, 80);
+  assert.equal(m.por_categoria_historial.notacion_radicales_log.aciertos, 1);
+  assert.equal(m.por_categoria_historial.notacion_radicales_log.fallos, 1);
+  assert.equal(m.correcciones_por_categoria.notacion_radicales_log, 1);
+
+  // Una reevaluación con el mismo resultado también cuenta como corrección/reevaluación.
+  p = registrarEvaluacionPaso(p, {
+    resolucionId: 'res-4',
+    pasoOrden: 2,
+    categoria: 'notacion_radicales_log',
+    acierto: true,
+    timestamp: '2026-12-01T10:06:00.000Z',
+  }).progreso;
+  const m2 = calcularMetricasRonda(p, RONDA_INICIAL_ID)!;
+  assert.equal(m2.correcciones_pasos, 2);
+  assert.equal(m2.por_categoria_actual.notacion_radicales_log.total_evaluaciones, 1);
+  assert.equal(m2.por_categoria_historial.notacion_radicales_log.total_evaluaciones, 3);
+  assert.equal(obtenerHistorialPaso(p.rondas[0].resoluciones[0], 2).length, 3);
+});
+
+test('P3.2 — 9, 10, 11, 12, 13 y 14. Resoluciones vacías ignoradas en métricas y flujo diferido de Nuevo intento', () => {
+  const storage = new MockStorage();
+  let p = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
+  p = iniciarResolucion(p, {
+    id: 'res-prev',
+    ejercicioId: '1ESO-005',
+    curso: '1eso',
+    pasosEsperados: 1,
+    iniciada_en: '2026-12-01T10:01:00.000Z',
+  }).progreso;
+  p = registrarEvaluacionPaso(p, {
+    resolucionId: 'res-prev',
+    pasoOrden: 1,
+    categoria: 'jerarquia',
+    acierto: true,
+    timestamp: '2026-12-01T10:01:10.000Z',
+  }).progreso;
+
+  // Simular una resolución vacía persistida previamente: NO debe contar como intento ni degradar métricas.
+  p = iniciarResolucion(p, {
+    id: 'res-vacia',
+    ejercicioId: '1ESO-005',
+    curso: '1eso',
+    pasosEsperados: 1,
+    iniciada_en: '2026-12-01T10:02:00.000Z',
+  }).progreso;
+
+  const mConVacia = calcularMetricasRonda(p, RONDA_INICIAL_ID)!;
+  assert.equal(mConVacia.resoluciones_totales, 1);
+  assert.equal(mConVacia.resoluciones_en_curso, 0);
+  assert.equal(mConVacia.ejercicios_correctos, 1);
+  assert.equal(mConVacia.ejercicios_en_curso, 0);
+  assert.equal(mConVacia.porcentaje_exito_completados, 100);
+  assert.equal(mConVacia.porcentaje_exito_resoluciones, 100);
+
+  // Flujo diferido de borrador (equivalente al manejador de App.tsx).
+  let borrador: { rondaId: string; ejercicioId: string } | null = null;
+  const pulsarNuevoIntento = () => {
+    borrador = { rondaId: p.ronda_activa_id, ejercicioId: '1ESO-005' };
+  };
+  pulsarNuevoIntento();
+  pulsarNuevoIntento(); // repetido: no crea resoluciones fantasma
+  pulsarNuevoIntento();
+  assert.equal(p.rondas[0].resoluciones.length, 2); // sin cambios en almacenamiento
+
+  // Cambiar de ronda descarta el borrador sin alterar la ronda anterior.
+  p = agregarRonda(p, 'Otra ronda', { id: 'ronda-otra' }).progreso;
+  borrador = null;
+  assert.equal(p.rondas[0].resoluciones.length, 2);
+  assert.equal(p.rondas[1].resoluciones.length, 0);
+  assert.equal(obtenerUltimaResolucionEjercicio(p, '1ESO-005'), null);
+
+  // Volver a ronda inicial, pulsar Nuevo intento y evaluar primer paso -> crea exactamente 1 nueva resolución real.
+  p = seleccionarRondaActiva(p, RONDA_INICIAL_ID);
+  pulsarNuevoIntento();
+  assert.ok(borrador);
+  const resNueva = iniciarResolucion(p, {
+    id: 'res-nueva-real',
+    ejercicioId: '1ESO-005',
+    curso: '1eso',
+    pasosEsperados: 1,
+    rondaId: p.ronda_activa_id,
+  });
+  p = registrarEvaluacionPaso(resNueva.progreso, {
+    resolucionId: 'res-nueva-real',
+    pasoOrden: 1,
+    categoria: 'jerarquia',
+    acierto: false,
+    timestamp: '2026-12-01T10:05:00.000Z',
+  }).progreso;
+  borrador = null;
+
+  guardarProgresoV3(p, storage);
+  const recargado = cargarProgresoV3(storage).progreso;
+  const mFinal = calcularMetricasRonda(recargado, RONDA_INICIAL_ID)!;
+  assert.equal(mFinal.resoluciones_totales, 2); // 1 previa + 1 nueva real (la vacía se ignora)
+  assert.equal(mFinal.resoluciones_correctas, 1);
+  assert.equal(mFinal.resoluciones_incorrectas, 1);
+  assert.equal(mFinal.ejercicios_incorrectos, 1); // refleja la más reciente
+  assert.equal(calcularEstadoEjercicio(recargado, '1ESO-005').estado, 'incorrecto');
+});
+
+test('P3.2 — 15, 16, 17, 18, 19 y 20. Migración v2 >60, shim heredado sin pérdida/duplicados, última actividad limpia y roundtrip JSON', () => {
+  const matriz = crearMatrizVacia();
+  matriz.jerarquia['1eso'] = { aciertos: 50, fallos: 15 };
+  const registros = Array.from({ length: 60 }, (_, idx) => ({
+    ejercicioId: `EJ-${idx + 1}`,
+    curso: '1eso' as const,
+    pasoOrden: 1,
+    acierto: idx < 45,
+    categoria: 'jerarquia' as const,
+    timestamp: new Date(Date.parse('2026-11-10T10:00:00.000Z') + idx * 1000).toISOString(),
+  }));
+
+  const v2: SesionMapaCalor = {
+    version: '2.0.0',
+    actualizado_en: '2026-11-01T08:00:00.000Z',
+    total_respuestas: 65,
+    total_aciertos: 50,
+    matriz,
+    ultimos_registros: registros,
+  };
+
+  const mig = migrarV2AV3(v2, { ahora: '2026-12-01T00:00:00.000Z' }).progreso!;
+  assert.equal(mig.rondas[0].evaluaciones_historicas.length, 60);
+  assert.ok(mig.rondas[0].evaluaciones_historicas.every((e) => e.origen === 'migracion_v2'));
+  assert.equal(mig.rondas[0].legado_v2_agregado?.total_respuestas_sin_detalle, 5);
+
+  // Última actividad de ronda-inicial NO se contamina con timestamps migrados (2026-11-10).
+  assert.equal(obtenerUltimaActividadRonda(mig.rondas[0]), '2026-11-01T08:00:00.000Z');
+  assert.equal(
+    obtenerUltimaActividadLegado(mig.rondas[0]),
+    '2026-11-10T10:00:59.000Z'
+  );
+
+  // Registrar una nueva evaluación posterior mediante el shim heredado en ronda-inicial.
+  const conShim = registrarEvaluacionSinResolucion(
+    mig,
+    {
+      ejercicioId: '1ESO-SHIM',
+      curso: '1eso',
+      pasoOrden: 1,
+      categoria: 'signos',
+      acierto: true,
+    },
+    { timestamp: '2026-12-05T12:00:00.000Z' }
+  ).progreso;
+
+  // Matriz y totales: 65 del legado + 1 nueva del shim = 66 respuestas, 51 aciertos (sin duplicar las 60 migradas).
+  const tot = calcularMatrizYTotales(conShim);
+  assert.equal(tot.total_respuestas, 66);
+  assert.equal(tot.total_aciertos, 51);
+  assert.equal(tot.matriz.jerarquia['1eso'].aciertos, 50);
+  assert.equal(tot.matriz.jerarquia['1eso'].fallos, 15);
+  assert.equal(tot.matriz.signos['1eso'].aciertos, 1);
+
+  // Exportar e importar en almacenamiento vacío conserva el campo origen y los totales exactos.
+  const exported = JSON.stringify(exportarProgresoJSON(conShim));
+  const storage = new MockStorage();
+  storage.setItem(PROGRESO_STORAGE_KEY, '');
+  const imp = importarProgresoJSON(exported, crearProgresoV3Vacio(), {
+    modo: 'sustituir',
+    autorizado: true,
+    adapter: storage,
+    persistir: true,
+  });
+  assert.equal(imp.ok, true);
+  const recargado = cargarProgresoV3(storage).progreso;
+  const totRec = calcularMatrizYTotales(recargado);
+  assert.equal(totRec.total_respuestas, 66);
+  assert.equal(totRec.total_aciertos, 51);
+  assert.equal(
+    recargado.rondas[0].evaluaciones_historicas.filter((e) => e.origen === 'migracion_v2').length,
+    60
+  );
+  assert.equal(
+    recargado.rondas[0].evaluaciones_historicas.filter((e) => e.origen === 'shim_legado').length,
+    1
+  );
+  assert.equal(obtenerUltimaActividadRonda(recargado.rondas[0]), '2026-12-05T12:00:00.000Z');
+  assert.equal(
+    obtenerUltimaActividadLegado(recargado.rondas[0]),
+    '2026-11-10T10:00:59.000Z'
+  );
+
+  // La comparación sigue excluyendo los 60 registros migrados de los contadores de ejercicios y resoluciones.
+  const mIni = calcularMetricasRonda(recargado, RONDA_INICIAL_ID)!;
+  assert.equal(mIni.ejercicios_iniciados, 0);
+  assert.equal(mIni.resoluciones_totales, 0);
+  assert.equal(mIni.evaluaciones_historicas_count, 60);
+  assert.equal(mIni.legado_respuestas, 65);
+});

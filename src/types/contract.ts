@@ -327,9 +327,11 @@ export type MatrizProgreso = Record<
   Record<CursoESO, { aciertos: number; fallos: number }>
 >;
 
+export type OrigenEvaluacionHistorica = 'migracion_v2' | 'shim_legado';
+
 export interface EvaluacionPaso {
   id: string;
-  /** null exclusivamente para registros históricos migrados desde v2.0.0 sin sesión de resolución. */
+  /** null exclusivamente para registros históricos o sin sesión de resolución. */
   resolucionId: string | null;
   ejercicioId: string;
   curso: CursoESO;
@@ -338,6 +340,8 @@ export interface EvaluacionPaso {
   acierto: boolean;
   timestamp: string;
   rondaId: string;
+  /** Distingue datos ya incluidos en el legado v2 frente a nuevas evaluaciones sin resolución. */
+  origen?: OrigenEvaluacionHistorica;
 }
 
 export interface ResolucionEjercicio {
@@ -429,20 +433,46 @@ export interface MetricasRonda {
   nombre: string;
   creada_en: string;
   cerrada_en?: string;
+  /** Fecha de la última actividad real de la ronda (excluye timestamps migrados de v2). */
   ultima_actividad: string;
+  /** Fecha más reciente del legado/histórico migrado de v2, separada de la actividad de la ronda. */
+  ultima_actividad_legado: string | null;
+  /** Métricas sobre ejercicios únicos (basadas en la última resolución no vacía de cada ejercicio). */
   ejercicios_iniciados: number;
   ejercicios_completados: number;
   ejercicios_correctos: number;
   ejercicios_incorrectos: number;
   ejercicios_en_curso: number;
-  resoluciones_totales: number;
   /** Porcentaje calculado exclusivamente como ejercicios_correctos / ejercicios_completados * 100. */
   porcentaje_exito_completados: number | null;
-  /** Total de evaluaciones por paso registradas en resoluciones de esta ronda (excluye legado v2). */
+  /** Métricas sobre resoluciones/intentos con al menos una evaluación (no incluye borradores vacíos). */
+  resoluciones_totales: number;
+  resoluciones_completadas: number;
+  resoluciones_correctas: number;
+  resoluciones_incorrectas: number;
+  resoluciones_en_curso: number;
+  /** Porcentaje calculado exclusivamente como resoluciones_correctas / resoluciones_completadas * 100. */
+  porcentaje_exito_resoluciones: number | null;
+  /** Historial bruto de evaluaciones de paso dentro de resoluciones (incluye correcciones). */
   evaluaciones_pasos: number;
   aciertos_pasos: number;
   fallos_pasos: number;
+  porcentaje_historico_pasos: number | null;
+  /** Eventos adicionales respecto a la primera evaluación de cada paso en cada resolución. */
+  correcciones_pasos: number;
+  /** Rendimiento actual de pasos (última evaluación por paso y resolución). */
+  pasos_actuales_total: number;
+  pasos_actuales_aciertos: number;
+  pasos_actuales_fallos: number;
+  porcentaje_actual_pasos: number | null;
+  /** Compatibilidad P3: alias de por_categoria_historial. */
   por_categoria: Record<CategoriaErrorId, MetricasCategoriaRonda>;
+  /** Rendimiento actual por categoría (último evento de cada paso por resolución). */
+  por_categoria_actual: Record<CategoriaErrorId, MetricasCategoriaRonda>;
+  /** Historial bruto por categoría (todos los eventos, incluidos fallos corregidos). */
+  por_categoria_historial: Record<CategoriaErrorId, MetricasCategoriaRonda>;
+  /** Número de correcciones/reevaluaciones registradas por categoría. */
+  correcciones_por_categoria: Record<CategoriaErrorId, number>;
   /** Evaluaciones históricas migradas de v2 (no asignadas a resoluciones de esta ronda). */
   evaluaciones_historicas_count: number;
   tiene_legado_agregado: boolean;
@@ -461,6 +491,9 @@ export interface DiferenciaCategoriaRonda {
   total_b: number;
   porcentaje_b: number | null;
   delta_porcentaje: number | null;
+  correcciones_a?: number;
+  correcciones_b?: number;
+  delta_correcciones?: number;
 }
 
 export interface ComparacionRondas {
@@ -472,9 +505,22 @@ export interface ComparacionRondas {
   delta_ejercicios_incorrectos: number;
   delta_ejercicios_en_curso: number;
   delta_porcentaje_exito: number | null;
+  delta_resoluciones_totales: number;
+  delta_resoluciones_completadas: number;
+  delta_resoluciones_correctas: number;
+  delta_resoluciones_incorrectas: number;
+  delta_resoluciones_en_curso: number;
+  delta_porcentaje_exito_resoluciones: number | null;
+  denominadores_resoluciones_distintos: boolean;
   delta_evaluaciones_pasos: number;
+  delta_correcciones_pasos: number;
+  delta_porcentaje_actual_pasos: number | null;
+  delta_porcentaje_historico_pasos: number | null;
   denominadores_distintos: boolean;
+  /** Compatibilidad P3: alias de por_categoria_historial. */
   por_categoria: DiferenciaCategoriaRonda[];
+  por_categoria_actual: DiferenciaCategoriaRonda[];
+  por_categoria_historial: DiferenciaCategoriaRonda[];
 }
 
 export interface ExportacionProgresoJSON {

@@ -74,10 +74,13 @@ interface StepPlayerProps {
   onEvaluar: (pasoOrden: number, acierto: boolean, categoria: CategoriaErrorId) => void;
   hasPrevEjercicio: boolean;
   hasNextEjercicio: boolean;
+  rondaActivaId?: string;
   nombreRondaActiva?: string;
   resolucionActual?: ResolucionEjercicio | null;
   estadoEjercicio?: EstadoResolucionEjercicio;
+  nuevoIntentoPendiente?: boolean;
   onIniciarNuevaResolucion?: () => void;
+  onCancelarNuevoIntento?: () => void;
 }
 
 export function StepPlayer({
@@ -87,10 +90,13 @@ export function StepPlayer({
   onEvaluar,
   hasPrevEjercicio,
   hasNextEjercicio,
+  rondaActivaId,
   nombreRondaActiva,
   resolucionActual = null,
   estadoEjercicio = 'no_realizado',
+  nuevoIntentoPendiente = false,
   onIniciarNuevaResolucion,
+  onCancelarNuevoIntento,
 }: StepPlayerProps) {
   const [pasoIdx, setPasoIdx] = useState(0); // 0 = enunciado inicial, 1..N = pasos
   const [mostrarAlternativo, setMostrarAlternativo] = useState(false);
@@ -124,7 +130,7 @@ export function StepPlayer({
     setMostrarAlternativo(false);
     setMostrarPista(false);
     setCategoriaSeleccionada(ejercicio.categoria_principal);
-  }, [ejercicio.id, ejercicio.categoria_principal]);
+  }, [ejercicio.id, ejercicio.categoria_principal, rondaActivaId]);
 
   const totalPasos = ejercicio.pasos.length;
   const pasoActual = pasoIdx > 0 ? ejercicio.pasos[pasoIdx - 1] : null;
@@ -137,13 +143,20 @@ export function StepPlayer({
       setCategoriaSeleccionada(ejercicio.categoria_principal);
       return;
     }
+    if (nuevoIntentoPendiente) {
+      setCategoriaSeleccionada(pasoActual.categoria_error);
+      return;
+    }
     const previa = ultimasPorPaso.get(pasoActual.orden);
     setCategoriaSeleccionada(previa ? previa.categoria : pasoActual.categoria_error);
-  }, [pasoActual, ultimasPorPaso, ejercicio.categoria_principal]);
+  }, [pasoActual, ultimasPorPaso, ejercicio.categoria_principal, nuevoIntentoPendiente]);
 
   const historialPasoActual = useMemo(
-    () => (pasoActual ? obtenerHistorialPaso(resolucionActual, pasoActual.orden) : []),
-    [resolucionActual, pasoActual]
+    () =>
+      pasoActual && !nuevoIntentoPendiente
+        ? obtenerHistorialPaso(resolucionActual, pasoActual.orden)
+        : [],
+    [resolucionActual, pasoActual, nuevoIntentoPendiente]
   );
 
   const marcarAutoevaluacion = (acierto: boolean) => {
@@ -219,7 +232,7 @@ export function StepPlayer({
           >
             <ArrowRight className="w-4 h-4" />
           </button>
-          {resolucionActual && onIniciarNuevaResolucion && (
+          {resolucionActual && onIniciarNuevaResolucion && !nuevoIntentoPendiente && (
             <button
               type="button"
               onClick={() => {
@@ -228,13 +241,29 @@ export function StepPlayer({
                 setMostrarAlternativo(false);
               }}
               className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              title="Comenzar una nueva resolución independiente en la ronda activa sin perder la anterior"
+              title="Preparar una nueva resolución independiente (solo se guarda al evaluar el primer paso)"
             >
               Nuevo intento
             </button>
           )}
+          {nuevoIntentoPendiente && onCancelarNuevoIntento && (
+            <button
+              type="button"
+              onClick={onCancelarNuevoIntento}
+              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-amber-50 border border-amber-300 rounded-md hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Volver a la resolución anterior sin crear ningún intento nuevo"
+            >
+              Cancelar nuevo intento
+            </button>
+          )}
         </div>
       </div>
+
+      {nuevoIntentoPendiente && (
+        <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-950">
+          <strong>Nuevo intento preparado:</strong> tu resolución anterior sigue intacta. El nuevo intento se creará y guardará únicamente cuando evalúes el primer paso.
+        </div>
+      )}
 
       {/* Enunciado principal */}
       <div className="p-6 md:p-8 border-b border-slate-100">
@@ -523,7 +552,7 @@ export function StepPlayer({
                     type="button"
                     onClick={() => marcarAutoevaluacion(true)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      evaluaciones[pasoActual.orden] === true
+                      !nuevoIntentoPendiente && evaluaciones[pasoActual.orden] === true
                         ? 'bg-emerald-700 text-white border-emerald-700'
                         : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
                     }`}
@@ -535,7 +564,7 @@ export function StepPlayer({
                     type="button"
                     onClick={() => marcarAutoevaluacion(false)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      evaluaciones[pasoActual.orden] === false
+                      !nuevoIntentoPendiente && evaluaciones[pasoActual.orden] === false
                         ? 'bg-red-700 text-white border-red-700'
                         : 'bg-white text-red-800 border-red-300 hover:bg-red-50'
                     }`}

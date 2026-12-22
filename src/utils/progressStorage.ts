@@ -350,6 +350,7 @@ export function migrarV2AV3(
       acierto: item.acierto,
       timestamp: item.timestamp,
       rondaId: RONDA_INICIAL_ID,
+      origen: 'migracion_v2',
     });
   }
 
@@ -399,6 +400,13 @@ export function migrarV2AV3(
   return { ok: true, progreso };
 }
 
+function esEvaluacionMigradaV2(ev: EvaluacionPaso): boolean {
+  if (ev.origen === 'migracion_v2') return true;
+  if (ev.origen === 'shim_legado') return false;
+  // Retrocompatibilidad con migraciones v3 previas a la Fase P3.2 sin campo `origen`.
+  return ev.resolucionId === null && ev.id.startsWith('v2hist-');
+}
+
 function clonarEvaluacion(ev: EvaluacionPaso): EvaluacionPaso {
   return {
     id: ev.id,
@@ -410,6 +418,7 @@ function clonarEvaluacion(ev: EvaluacionPaso): EvaluacionPaso {
     acierto: ev.acierto,
     timestamp: ev.timestamp,
     rondaId: ev.rondaId,
+    ...(ev.origen !== undefined ? { origen: ev.origen } : {}),
   };
 }
 
@@ -878,7 +887,7 @@ export function calcularMatrizYTotales(
 
   for (const ronda of rondas) {
     if (ronda.legado_v2_agregado) {
-      // Base: la matriz heredada completa ya incluye los registros de ultimos_registros de v2.
+      // Base: la matriz heredada completa ya incluye los registros migrados de v2.0.0.
       const matLeg = ronda.legado_v2_agregado.matriz;
       for (const cat of CATEGORIAS_ERROR) {
         for (const curso of CURSOS_IDS) {
@@ -888,6 +897,19 @@ export function calcularMatrizYTotales(
       }
       totalRespuestas += ronda.legado_v2_agregado.total_respuestas;
       totalAciertos += ronda.legado_v2_agregado.total_aciertos;
+
+      // Sumar además las evaluaciones sin resolución añadidas posteriormente (ej. shim heredado),
+      // evitando duplicar los registros ya incluidos en legado_v2_agregado.
+      for (const ev of ronda.evaluaciones_historicas) {
+        if (esEvaluacionMigradaV2(ev)) continue;
+        if (ev.acierto) {
+          matriz[ev.categoria][ev.curso].aciertos += 1;
+          totalAciertos += 1;
+        } else {
+          matriz[ev.categoria][ev.curso].fallos += 1;
+        }
+        totalRespuestas += 1;
+      }
     } else {
       // Sin legado agregado, contabilizar evaluaciones_historicas directamente.
       for (const ev of ronda.evaluaciones_historicas) {
@@ -1007,7 +1029,40 @@ export function obtenerHistorialPaso(
 }
 
 /**
- * Calcula la fecha más reciente de actividad de una ronda a partir de sus eventos reales.
+ * Registra una evaluación sin sesión de resolución (usado por el shim de compatibilidad v2)
+ * marcándola con origen 'shim_legado' para contabilizarla exactamente una vez sin confundirla
+ * con los registros migrados incluidos en legado_v2_agregado.
+ */
+export function registrarEvaluacionSinResolucion(
+  progreso: ProgresoLocalV3,
+  registro: Omit<RegistroAutoevaluacion, 'timestamp'>,
+  opciones?: { timestamp?: string; id?: string; rondaId?: string }
+): { progreso: ProgresoLocalV3; evaluacion: EvaluacionPaso } {
+  const copia = clonarProgresoV3(progreso);
+  const ronda = opciones?.rondaId
+    ? copia.rondas.find((r) => r.id === opciones.rondaId) ?? obtenerRondaActiva(copia)
+    : obtenerRondaActiva(copia);
+  const ahora = opciones?.timestamp ?? new Date().toISOString();
+  const evaluacion: EvaluacionPaso = {
+    id: opciones?.id ?? generarId('ev'),
+    resolucionId: null,
+    ejercicioId: registro.ejercicioId,
+    curso: registro.curso,
+    pasoOrden: Math.max(1, Math.trunc(registro.pasoOrden)),
+    categoria: registro.categoria,
+    acierto: Boolean(registro.acierto),
+    timestamp: ahora,
+    rondaId: ronda.id,
+    origen: 'shim_legado',
+  };
+  ronda.evaluaciones_historicas.push(evaluacion);
+  copia.actualizado_en = ahora;
+  return { progreso: copia, evaluacion };
+}
+
+/**
+ * Calcula la fecha más reciente de actividad real perteneciente a la ronda.
+ * Excluye timestamps de registros históricos migrados de v2.0.0.
  */
 export function obtenerUltimaActividadRonda(ronda: RondaAprendizaje): string {
   let maxIso = ronda.creada_en;
@@ -1025,9 +1080,11 @@ export function obtenerUltimaActividadRonda(ronda: RondaAprendizaje): string {
 
   actualizar(ronda.cerrada_en);
   for (const ev of ronda.evaluaciones_historicas) {
+    if (esEvaluacionMigradaV2(ev)) continue;
     actualizar(ev.timestamp);
   }
   for (const res of ronda.resoluciones) {
+    if (res.evaluaciones.length === 0) continue;
     actualizar(res.iniciada_en);
     actualizar(res.finalizada_en);
     for (const ev of res.evaluaciones) {
@@ -1038,9 +1095,60 @@ export function obtenerUltimaActividadRonda(ronda: RondaAprendizaje): string {
 }
 
 /**
- * Calcula las métricas reales de una ronda exclusivamente a partir de sus resoluciones.
- * Las evaluaciones históricas migradas de v2 y el legado agregado se exponen aparte
- * para no mezclarlos ni fabricar conteos de ejercicios.
+ * Devuelve la fecha más reciente correspondiente a registros históricos migrados de v2.0.0,
+ * separada de la actividad propia de la ronda.
+ */
+export function obtenerUltimaActividadLegado(ronda: RondaAprendizaje): string | null {
+  let maxIso: string | null = null;
+  let maxMs = -1;
+
+  for (const ev of ronda.evaluaciones_historicas) {
+    if (!esEvaluacionMigradaV2(ev)) continue;
+    const ms = Date.parse(ev.timestamp);
+    if (Number.isFinite(ms) && ms > maxMs) {
+      maxMs = ms;
+      maxIso = ev.timestamp;
+    }
+  }
+
+  if (maxIso === null && ronda.legado_v2_agregado) {
+    return ronda.legado_v2_agregado.migrado_en;
+  }
+  return maxIso;
+}
+
+function crearBucketsCategoria(): Record<CategoriaErrorId, MetricasCategoriaRonda> {
+  const map = {} as Record<CategoriaErrorId, MetricasCategoriaRonda>;
+  for (const cat of CATEGORIAS_ERROR) {
+    map[cat.id] = {
+      categoria: cat.id,
+      aciertos: 0,
+      fallos: 0,
+      total_evaluaciones: 0,
+      porcentaje_acierto: null,
+    };
+  }
+  return map;
+}
+
+function finalizarPorcentajesCategoria(
+  map: Record<CategoriaErrorId, MetricasCategoriaRonda>
+): void {
+  for (const cat of CATEGORIAS_ERROR) {
+    const b = map[cat.id];
+    b.porcentaje_acierto =
+      b.total_evaluaciones > 0 ? Math.round((b.aciertos / b.total_evaluaciones) * 100) : null;
+  }
+}
+
+/**
+ * Calcula las métricas reales de una ronda exclusivamente a partir de sus resoluciones
+ * con al menos una evaluación (las resoluciones vacías no computan como intentos iniciados).
+ * Separa explícitamente:
+ * - ejercicios únicos (última resolución no vacía por ejercicio),
+ * - resoluciones/intentos individuales,
+ * - rendimiento actual por categoría (último evento por paso en cada resolución),
+ * - historial bruto por categoría (todos los eventos, incluidos fallos corregidos) y correcciones.
  */
 export function calcularMetricasRonda(
   progreso: ProgresoLocalV3,
@@ -1049,57 +1157,104 @@ export function calcularMetricasRonda(
   const ronda = progreso.rondas.find((r) => r.id === rondaId);
   if (!ronda) return null;
 
-  const porCategoria = {} as Record<CategoriaErrorId, MetricasCategoriaRonda>;
+  const porCategoriaActual = crearBucketsCategoria();
+  const porCategoriaHistorial = crearBucketsCategoria();
+  const correccionesPorCategoria = {} as Record<CategoriaErrorId, number>;
   for (const cat of CATEGORIAS_ERROR) {
-    porCategoria[cat.id] = {
-      categoria: cat.id,
-      aciertos: 0,
-      fallos: 0,
-      total_evaluaciones: 0,
-      porcentaje_acierto: null,
-    };
+    correccionesPorCategoria[cat.id] = 0;
   }
 
   let evaluacionesPasos = 0;
   let aciertosPasos = 0;
   let fallosPasos = 0;
+  let correccionesPasos = 0;
+  let pasosActualesTotal = 0;
+  let pasosActualesAciertos = 0;
+  let pasosActualesFallos = 0;
 
-  const ejerciciosIds = new Set<string>();
-  for (const res of ronda.resoluciones) {
-    ejerciciosIds.add(res.ejercicioId);
-    for (const ev of res.evaluaciones) {
+  let resCorrectas = 0;
+  let resIncorrectas = 0;
+  let resEnCurso = 0;
+
+  // Ignorar borradores o resoluciones vacías sin evaluaciones.
+  const resolucionesValidas = ronda.resoluciones.filter((res) => res.evaluaciones.length > 0);
+  const ultimaPorEjercicio = new Map<string, ResolucionEjercicio>();
+
+  for (const res of resolucionesValidas) {
+    ultimaPorEjercicio.set(res.ejercicioId, res);
+
+    const estadoRes = calcularEstadoResolucion(res);
+    if (estadoRes === 'correcto') resCorrectas += 1;
+    else if (estadoRes === 'incorrecto') resIncorrectas += 1;
+    else if (estadoRes === 'en_curso') resEnCurso += 1;
+
+    // 1. Historial bruto + conteo exacto de correcciones/reevaluaciones por paso.
+    const porPasoOrdenado = new Map<number, EvaluacionPaso[]>();
+    const ordenados = [...res.evaluaciones].sort(
+      (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)
+    );
+    for (const ev of ordenados) {
       evaluacionesPasos += 1;
-      const bucket = porCategoria[ev.categoria];
-      bucket.total_evaluaciones += 1;
+      const hist = porCategoriaHistorial[ev.categoria];
+      hist.total_evaluaciones += 1;
       if (ev.acierto) {
         aciertosPasos += 1;
-        bucket.aciertos += 1;
+        hist.aciertos += 1;
       } else {
         fallosPasos += 1;
-        bucket.fallos += 1;
+        hist.fallos += 1;
+      }
+
+      const listaPaso = porPasoOrdenado.get(ev.pasoOrden) ?? [];
+      if (listaPaso.length >= 1) {
+        correccionesPasos += 1;
+        correccionesPorCategoria[ev.categoria] += 1;
+      }
+      listaPaso.push(ev);
+      porPasoOrdenado.set(ev.pasoOrden, listaPaso);
+    }
+
+    // 2. Rendimiento actual: última evaluación de cada paso de la resolución.
+    for (const listaPaso of porPasoOrdenado.values()) {
+      const ultimaEv = listaPaso[listaPaso.length - 1];
+      pasosActualesTotal += 1;
+      const act = porCategoriaActual[ultimaEv.categoria];
+      act.total_evaluaciones += 1;
+      if (ultimaEv.acierto) {
+        pasosActualesAciertos += 1;
+        act.aciertos += 1;
+      } else {
+        pasosActualesFallos += 1;
+        act.fallos += 1;
       }
     }
   }
 
-  for (const cat of CATEGORIAS_ERROR) {
-    const b = porCategoria[cat.id];
-    b.porcentaje_acierto =
-      b.total_evaluaciones > 0 ? Math.round((b.aciertos / b.total_evaluaciones) * 100) : null;
+  finalizarPorcentajesCategoria(porCategoriaActual);
+  finalizarPorcentajesCategoria(porCategoriaHistorial);
+
+  // 3. Métricas de ejercicios únicos (basadas en la última resolución no vacía de cada ejercicio).
+  let ejCorrectos = 0;
+  let ejIncorrectos = 0;
+  let ejEnCurso = 0;
+  for (const ultimaRes of ultimaPorEjercicio.values()) {
+    const estadoEj = calcularEstadoResolucion(ultimaRes);
+    if (estadoEj === 'correcto') ejCorrectos += 1;
+    else if (estadoEj === 'incorrecto') ejIncorrectos += 1;
+    else if (estadoEj === 'en_curso') ejEnCurso += 1;
   }
 
-  let correctos = 0;
-  let incorrectos = 0;
-  let enCurso = 0;
+  const ejCompletados = ejCorrectos + ejIncorrectos;
+  const resCompletadas = resCorrectas + resIncorrectas;
 
-  for (const ejId of ejerciciosIds) {
-    const estado = calcularEstadoEjercicio(progreso, ejId, rondaId).estado;
-    if (estado === 'correcto') correctos += 1;
-    else if (estado === 'incorrecto') incorrectos += 1;
-    else if (estado === 'en_curso') enCurso += 1;
-  }
+  const pctEj = ejCompletados > 0 ? Math.round((ejCorrectos / ejCompletados) * 100) : null;
+  const pctRes = resCompletadas > 0 ? Math.round((resCorrectas / resCompletadas) * 100) : null;
+  const pctActualPasos =
+    pasosActualesTotal > 0 ? Math.round((pasosActualesAciertos / pasosActualesTotal) * 100) : null;
+  const pctHistPasos =
+    evaluacionesPasos > 0 ? Math.round((aciertosPasos / evaluacionesPasos) * 100) : null;
 
-  const completados = correctos + incorrectos;
-  const pctExito = completados > 0 ? Math.round((correctos / completados) * 100) : null;
+  const historicasMigradasCount = ronda.evaluaciones_historicas.filter(esEvaluacionMigradaV2).length;
 
   return {
     rondaId: ronda.id,
@@ -1107,40 +1262,50 @@ export function calcularMetricasRonda(
     creada_en: ronda.creada_en,
     ...(ronda.cerrada_en !== undefined ? { cerrada_en: ronda.cerrada_en } : {}),
     ultima_actividad: obtenerUltimaActividadRonda(ronda),
-    ejercicios_iniciados: ejerciciosIds.size,
-    ejercicios_completados: completados,
-    ejercicios_correctos: correctos,
-    ejercicios_incorrectos: incorrectos,
-    ejercicios_en_curso: enCurso,
-    resoluciones_totales: ronda.resoluciones.length,
-    porcentaje_exito_completados: pctExito,
+    ultima_actividad_legado: obtenerUltimaActividadLegado(ronda),
+    ejercicios_iniciados: ultimaPorEjercicio.size,
+    ejercicios_completados: ejCompletados,
+    ejercicios_correctos: ejCorrectos,
+    ejercicios_incorrectos: ejIncorrectos,
+    ejercicios_en_curso: ejEnCurso,
+    porcentaje_exito_completados: pctEj,
+    resoluciones_totales: resolucionesValidas.length,
+    resoluciones_completadas: resCompletadas,
+    resoluciones_correctas: resCorrectas,
+    resoluciones_incorrectas: resIncorrectas,
+    resoluciones_en_curso: resEnCurso,
+    porcentaje_exito_resoluciones: pctRes,
     evaluaciones_pasos: evaluacionesPasos,
     aciertos_pasos: aciertosPasos,
     fallos_pasos: fallosPasos,
-    por_categoria: porCategoria,
-    evaluaciones_historicas_count: ronda.evaluaciones_historicas.length,
+    porcentaje_historico_pasos: pctHistPasos,
+    correcciones_pasos: correccionesPasos,
+    pasos_actuales_total: pasosActualesTotal,
+    pasos_actuales_aciertos: pasosActualesAciertos,
+    pasos_actuales_fallos: pasosActualesFallos,
+    porcentaje_actual_pasos: pctActualPasos,
+    por_categoria: porCategoriaHistorial,
+    por_categoria_actual: porCategoriaActual,
+    por_categoria_historial: porCategoriaHistorial,
+    correcciones_por_categoria: correccionesPorCategoria,
+    evaluaciones_historicas_count: historicasMigradasCount,
     tiene_legado_agregado: Boolean(ronda.legado_v2_agregado),
     legado_respuestas: ronda.legado_v2_agregado?.total_respuestas ?? 0,
     legado_aciertos: ronda.legado_v2_agregado?.total_aciertos ?? 0,
   };
 }
 
-/**
- * Compara dos rondas (A como referencia, B como comparada) manteniendo denominadores
- * y desglose por categoría explícitos.
- */
-export function compararRondas(
-  progreso: ProgresoLocalV3,
-  rondaAId: string,
-  rondaBId: string
-): ComparacionRondas | null {
-  const rondaA = calcularMetricasRonda(progreso, rondaAId);
-  const rondaB = calcularMetricasRonda(progreso, rondaBId);
-  if (!rondaA || !rondaB) return null;
-
-  const porCategoria: DiferenciaCategoriaRonda[] = CATEGORIAS_ERROR.map((cat) => {
-    const a = rondaA.por_categoria[cat.id];
-    const b = rondaB.por_categoria[cat.id];
+function construirDiferenciasCategoria(
+  catA: Record<CategoriaErrorId, MetricasCategoriaRonda>,
+  catB: Record<CategoriaErrorId, MetricasCategoriaRonda>,
+  corrA?: Record<CategoriaErrorId, number>,
+  corrB?: Record<CategoriaErrorId, number>
+): DiferenciaCategoriaRonda[] {
+  return CATEGORIAS_ERROR.map((cat) => {
+    const a = catA[cat.id];
+    const b = catB[cat.id];
+    const cA = corrA ? corrA[cat.id] : undefined;
+    const cB = corrB ? corrB[cat.id] : undefined;
     return {
       categoria: cat.id,
       aciertos_a: a.aciertos,
@@ -1155,8 +1320,36 @@ export function compararRondas(
         a.porcentaje_acierto !== null && b.porcentaje_acierto !== null
           ? b.porcentaje_acierto - a.porcentaje_acierto
           : null,
+      ...(cA !== undefined && cB !== undefined
+        ? { correcciones_a: cA, correcciones_b: cB, delta_correcciones: cB - cA }
+        : {}),
     };
   });
+}
+
+/**
+ * Compara dos rondas (A como referencia, B como comparada) separando:
+ * ejercicios únicos, resoluciones, rendimiento actual por categoría, historial bruto y correcciones.
+ */
+export function compararRondas(
+  progreso: ProgresoLocalV3,
+  rondaAId: string,
+  rondaBId: string
+): ComparacionRondas | null {
+  const rondaA = calcularMetricasRonda(progreso, rondaAId);
+  const rondaB = calcularMetricasRonda(progreso, rondaBId);
+  if (!rondaA || !rondaB) return null;
+
+  const porCategoriaActual = construirDiferenciasCategoria(
+    rondaA.por_categoria_actual,
+    rondaB.por_categoria_actual
+  );
+  const porCategoriaHistorial = construirDiferenciasCategoria(
+    rondaA.por_categoria_historial,
+    rondaB.por_categoria_historial,
+    rondaA.correcciones_por_categoria,
+    rondaB.correcciones_por_categoria
+  );
 
   return {
     rondaA,
@@ -1170,9 +1363,33 @@ export function compararRondas(
       rondaA.porcentaje_exito_completados !== null && rondaB.porcentaje_exito_completados !== null
         ? rondaB.porcentaje_exito_completados - rondaA.porcentaje_exito_completados
         : null,
+    delta_resoluciones_totales: rondaB.resoluciones_totales - rondaA.resoluciones_totales,
+    delta_resoluciones_completadas:
+      rondaB.resoluciones_completadas - rondaA.resoluciones_completadas,
+    delta_resoluciones_correctas: rondaB.resoluciones_correctas - rondaA.resoluciones_correctas,
+    delta_resoluciones_incorrectas:
+      rondaB.resoluciones_incorrectas - rondaA.resoluciones_incorrectas,
+    delta_resoluciones_en_curso: rondaB.resoluciones_en_curso - rondaA.resoluciones_en_curso,
+    delta_porcentaje_exito_resoluciones:
+      rondaA.porcentaje_exito_resoluciones !== null && rondaB.porcentaje_exito_resoluciones !== null
+        ? rondaB.porcentaje_exito_resoluciones - rondaA.porcentaje_exito_resoluciones
+        : null,
+    denominadores_resoluciones_distintos:
+      rondaA.resoluciones_completadas !== rondaB.resoluciones_completadas,
     delta_evaluaciones_pasos: rondaB.evaluaciones_pasos - rondaA.evaluaciones_pasos,
+    delta_correcciones_pasos: rondaB.correcciones_pasos - rondaA.correcciones_pasos,
+    delta_porcentaje_actual_pasos:
+      rondaA.porcentaje_actual_pasos !== null && rondaB.porcentaje_actual_pasos !== null
+        ? rondaB.porcentaje_actual_pasos - rondaA.porcentaje_actual_pasos
+        : null,
+    delta_porcentaje_historico_pasos:
+      rondaA.porcentaje_historico_pasos !== null && rondaB.porcentaje_historico_pasos !== null
+        ? rondaB.porcentaje_historico_pasos - rondaA.porcentaje_historico_pasos
+        : null,
     denominadores_distintos: rondaA.ejercicios_completados !== rondaB.ejercicios_completados,
-    por_categoria: porCategoria,
+    por_categoria: porCategoriaHistorial,
+    por_categoria_actual: porCategoriaActual,
+    por_categoria_historial: porCategoriaHistorial,
   };
 }
 
@@ -1313,6 +1530,14 @@ function validarEvaluacionPaso(
     }
   } else if (val.resolucionId !== resolucionIdEsperado) {
     errores.push(`${ruta}.resolucionId no coincide con la resolución contenedora.`);
+  }
+
+  if (
+    val.origen !== undefined &&
+    val.origen !== 'migracion_v2' &&
+    val.origen !== 'shim_legado'
+  ) {
+    errores.push(`${ruta}.origen inválido.`);
   }
 
   return val as unknown as EvaluacionPaso;

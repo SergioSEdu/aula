@@ -4,7 +4,6 @@ import {
   CURSOS_META,
   type CategoriaErrorId,
   type CursoESO,
-  type EvaluacionPaso,
   type RegistroAutoevaluacion,
   type SesionMapaCalor,
 } from '../types/contract';
@@ -15,21 +14,13 @@ import {
   crearMatrizVacia,
   guardarProgresoV3,
   migrarV2AV3,
-  obtenerRondaActiva,
   proyectarASesionV2,
   registrarEvaluacionPaso,
+  registrarEvaluacionSinResolucion,
   reiniciarProgresoV3,
 } from './progressStorage';
 
 export const HEATMAP_STORAGE_KEY = PROGRESO_STORAGE_KEY;
-
-let contadorLegacyEval = 0;
-
-function generarIdLegacyEval(): string {
-  contadorLegacyEval += 1;
-  const rnd = Math.random().toString(36).slice(2, 10);
-  return `ev-${Date.now().toString(36)}-${contadorLegacyEval.toString(36)}-${rnd}`;
-}
 
 export function crearSesionVacia(): SesionMapaCalor {
   return {
@@ -98,21 +89,9 @@ export function registrarAutoevaluacion(
     });
     actualizado = res.progreso;
   } else {
-    // Registro sin resolución explícita: se conserva en evaluaciones_historicas sin fabricar una resolución.
-    const rondaActiva = obtenerRondaActiva(actualizado);
-    const evaluacion: EvaluacionPaso = {
-      id: generarIdLegacyEval(),
-      resolucionId: null,
-      ejercicioId: registro.ejercicioId,
-      curso: registro.curso,
-      pasoOrden: registro.pasoOrden,
-      categoria: registro.categoria,
-      acierto: registro.acierto,
-      timestamp: ahora,
-      rondaId: rondaActiva.id,
-    };
-    rondaActiva.evaluaciones_historicas.push(evaluacion);
-    actualizado.actualizado_en = ahora;
+    // Registro sin resolución explícita: marcado como 'shim_legado' para contabilizarlo sin duplicar legado v2.
+    const res = registrarEvaluacionSinResolucion(actualizado, registro, { timestamp: ahora });
+    actualizado = res.progreso;
   }
 
   guardarProgresoV3(actualizado);
