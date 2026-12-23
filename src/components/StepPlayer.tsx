@@ -26,8 +26,9 @@ import {
   type ResolucionEjercicio,
 } from '../types/contract';
 import {
+  obtenerEvaluacionesClasificadasResolucion,
   obtenerHistorialPaso,
-  obtenerUltimasEvaluacionesPorClavePaso,
+  type EvidenciaVerificacionBancoInterna,
 } from '../utils/progressStorage';
 import {
   ContenidoBloques,
@@ -108,6 +109,8 @@ export interface StepPlayerProps {
   nuevoIntentoPendiente?: boolean;
   /** Permite asociar registros antiguos sin pasoId mediante pasoOrden (por defecto true). */
   permitirFallbackHistoricoOrden?: boolean;
+  /** Evidencia interna sellada opcional para verificación controlada (nunca desde JSON importado). */
+  verificacionBanco?: EvidenciaVerificacionBancoInterna;
   onIniciarNuevaResolucion?: () => void;
   onCancelarNuevoIntento?: () => void;
 }
@@ -130,6 +133,7 @@ export function StepPlayer({
   estadoEjercicio = 'no_realizado',
   nuevoIntentoPendiente = false,
   permitirFallbackHistoricoOrden = true,
+  verificacionBanco,
   onIniciarNuevaResolucion,
   onCancelarNuevoIntento,
 }: StepPlayerProps) {
@@ -152,23 +156,28 @@ export function StepPlayer({
   const [forzarFallbackTexto, setForzarFallbackTexto] = useState(false);
   const [errorEvaluacion, setErrorEvaluacion] = useState<string | null>(null);
 
-  const ultimasPorClave = useMemo(
-    () => (resolucionActual ? obtenerUltimasEvaluacionesPorClavePaso(resolucionActual) : new Map()),
-    [resolucionActual]
+  const clasificadas = useMemo(
+    () =>
+      obtenerEvaluacionesClasificadasResolucion(resolucionActual, {
+        verificacionBanco,
+      }),
+    [resolucionActual, verificacionBanco]
   );
 
   const { ultimasPorPasoId, ultimasLegadoPorOrden } = useMemo(() => {
-    const porId = new Map<string, ReturnType<typeof ultimasPorClave.get>>();
-    const porOrdenLegado = new Map<number, ReturnType<typeof ultimasPorClave.get>>();
-    for (const ev of ultimasPorClave.values()) {
-      if (ev.pasoId !== undefined) {
-        porId.set(ev.pasoId, ev);
-      } else {
+    const porId = new Map<string, ReturnType<typeof clasificadas.actuales.get>>();
+    const porOrdenLegado = new Map<number, ReturnType<typeof clasificadas.actuales.get>>();
+    for (const [clave, ev] of clasificadas.actuales.entries()) {
+      if (clave.startsWith('id:')) {
+        porId.set(clave.slice(3), ev);
+      } else if (clave.startsWith('orden:')) {
         porOrdenLegado.set(ev.pasoOrden, ev);
       }
     }
     return { ultimasPorPasoId: porId, ultimasLegadoPorOrden: porOrdenLegado };
-  }, [ultimasPorClave]);
+  }, [clasificadas]);
+
+  const historicasNoVerificadas = clasificadas.historicasNoVerificadas;
 
   const obtenerUltimaDePaso = useMemo(
     () => (paso: { id: string; orden: number }) => {
@@ -211,7 +220,7 @@ export function StepPlayer({
   const enFinal = totalPasos > 0 && pasoIdx === totalPasos;
 
   // Al cambiar de paso o de resolución, proponer la última categoría evaluada para ese paso
-  // (priorizando `pasoId` estable y usando fallback histórico por orden solo sin `pasoId`).
+  // (priorizando `pasoId` estable y alias verificados; fallback por orden solo en legado puro).
   useEffect(() => {
     setMostrarPistaPaso(false);
     setErrorEvaluacion(null);
@@ -235,10 +244,15 @@ export function StepPlayer({
         ? obtenerHistorialPaso(resolucionActual, pasoActual.orden, {
             pasoId: pasoActual.id,
             permitirFallbackOrden: permitirFallbackHistoricoOrden,
+            verificacionBanco,
           })
         : [],
-    [resolucionActual, pasoActual, nuevoIntentoPendiente, permitirFallbackHistoricoOrden]
+    [resolucionActual, pasoActual, nuevoIntentoPendiente, permitirFallbackHistoricoOrden, verificacionBanco]
   );
+
+  const aliasesVerificadosPasoActual = pasoActual
+    ? clasificadas.aliasesVerificadosPorPasoId.get(pasoActual.id) ?? []
+    : [];
 
   const tieneBloquesLatex = useMemo(
     () => (actividadActiva ? actividadUsaLatex(actividadActiva) : false),
@@ -875,6 +889,15 @@ export function StepPlayer({
                           ? '1 evaluación registrada en este intento'
                           : `${historialPasoActual.length} evaluaciones registradas (se conserva el historial)`}
                       </span>
+                      {aliasesVerificadosPasoActual.length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-slate-500">
+                            Incluye evaluación histórica verificada (
+                            {aliasesVerificadosPasoActual.join(', ')}).
+                          </span>
+                        </>
+                      )}
                       {historialPasoActual.some((ev) => !ev.acierto) &&
                         historialPasoActual[historialPasoActual.length - 1].acierto && (
                           <>
@@ -903,6 +926,43 @@ export function StepPlayer({
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {!nuevoIntentoPendiente && historicasNoVerificadas.length > 0 && (
+          <div
+            role="note"
+            className="mt-4 px-4 py-3 rounded-lg bg-amber-50/70 border border-amber-200 text-xs text-amber-950 space-y-1.5"
+          >
+            <div className="font-semibold text-amber-900">
+              Historial previo sin verificar ({historicasNoVerificadas.length})
+            </div>
+            <p className="text-[11px] text-amber-900/90 leading-relaxed">
+              Estas evaluaciones proceden de un formato anterior sin verificación suficiente de la
+              versión del banco; se conservan para consulta, pero no se atribuyen al paso actual ni
+              cuentan en los pasos evaluados.
+            </p>
+            <ul className="space-y-1 text-[11px] tabular-nums">
+              {historicasNoVerificadas.map((ev) => {
+                const catLabel =
+                  moduloActivo.categorias.find((c) => c.id === ev.categoria)?.label ?? ev.categoria;
+                return (
+                  <li key={ev.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="font-mono text-amber-900">
+                      {ev.pasoId ?? 'sin pasoId'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>orden original {ev.pasoOrden}</span>
+                    <span aria-hidden="true">·</span>
+                    <strong className={ev.acierto ? 'text-emerald-800' : 'text-red-800'}>
+                      {ev.acierto ? 'Correcto' : 'Incorrecto'}
+                    </strong>
+                    <span aria-hidden="true">·</span>
+                    <span>{catLabel}</span>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
       </div>

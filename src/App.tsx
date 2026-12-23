@@ -17,8 +17,13 @@ import { TeacherPanel } from './components/TeacherPanel';
 import type { ResultadoEvaluacionPaso } from './components/player/evaluators';
 import {
   OBJETIVOS_POR_CURSO,
+  obtenerBancoCompleto,
   obtenerBancoPorCurso,
 } from './data/bankGenerator';
+import {
+  calcularFirmaContenidoBancoOperaciones,
+  calcularFirmaContenidoEjercicioOperaciones,
+} from './adapters/operacionesCombinadasPasoIds';
 import {
   ASIGNATURAS_PORTAL,
   LEYENDA_JERARQUIA,
@@ -214,6 +219,11 @@ export default function App() {
     borradorNuevoIntento.rondaId === progresoV3.ronda_activa_id &&
     borradorNuevoIntento.ejercicioId === ejercicioActual.id;
 
+  const firmaContenidoBancoActual = useMemo(
+    () => calcularFirmaContenidoBancoOperaciones(obtenerBancoCompleto()),
+    []
+  );
+
   const handleEvaluarActividad = (
     resultado: ResultadoEvaluacionPaso & { pasoOrden: number; pasoId: string }
   ) => {
@@ -237,6 +247,11 @@ export default function App() {
         curso: ejercicioActual.curso,
         pasosEsperados: Math.max(1, ejercicioActual.pasos.length),
         rondaId: actual.ronda_activa_id,
+        huellaBanco: {
+          firmaContenidoBanco: firmaContenidoBancoActual,
+          firmaContenidoEjercicio: calcularFirmaContenidoEjercicioOperaciones(ejercicioActual),
+          procedencia: 'runtime_local',
+        },
       });
       actual = iniciada.progreso;
       res = iniciada.resolucion;

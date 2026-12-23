@@ -358,6 +358,19 @@ export interface EvaluacionPaso {
   evaluadorId?: string;
 }
 
+export type ProcedenciaHuellaBanco = 'runtime_local' | 'importado';
+
+export interface HuellaVersionBanco {
+  /** SHA-256 completo del JSON serializado del banco (64 hex minúsculas), cuando se dispone de él. */
+  sha256Banco?: string;
+  /** Huella estructural determinista del banco incluyendo contenido y orden de pasos (`fb-<32hex>`). */
+  firmaContenidoBanco?: string;
+  /** Huella estructural del ejercicio incluyendo contenido y orden de pasos (`fe-<32hex>`). */
+  firmaContenidoEjercicio?: string;
+  /** Indica si la huella se capturó en ejecución local o procede de un archivo importado. */
+  procedencia?: ProcedenciaHuellaBanco;
+}
+
 export interface ResolucionEjercicio {
   id: string;
   ejercicioId: string;
@@ -367,6 +380,8 @@ export interface ResolucionEjercicio {
   finalizada_en?: string;
   /** Número total de pasos esperados del ejercicio para derivar 'en_curso' frente a completado. */
   pasos_esperados: number;
+  /** Huella opcional de la versión exacta del banco/ejercicio usada al crear la resolución. */
+  huellaBanco?: HuellaVersionBanco;
   /** Historial íntegro de eventos de autoevaluación de esta resolución (incluye correcciones). */
   evaluaciones: EvaluacionPaso[];
 }
@@ -403,6 +418,12 @@ export interface ReferenciaBancoProgreso {
   moduloId?: string;
   total_ejercicios: number;
   firma_ids: string;
+  /** Huella SHA-256 opcional del banco completo (64 hex minúsculas). */
+  sha256Banco?: string;
+  /** Huella estructural opcional del banco incluyendo contenido y orden de pasos (`fb-<32hex>`). */
+  firmaContenidoBanco?: string;
+  /** Indica si la huella se capturó en ejecución local o procede de un archivo importado. */
+  procedencia?: ProcedenciaHuellaBanco;
 }
 
 export interface ProgresoLocalV3 {

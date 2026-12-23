@@ -8,11 +8,13 @@ import {
   type EstadoResolucionEjercicio,
   type EvaluacionPaso,
   type ExportacionProgresoJSON,
+  type HuellaVersionBanco,
   type LegadoV2Agregado,
   type MatrizProgreso,
   type MatrizProgresoGenerica,
   type MetricasCategoriaRonda,
   type MetricasRonda,
+  type ProcedenciaHuellaBanco,
   type ProgresoLocalV3,
   type ReferenciaBancoProgreso,
   type RegistroAutoevaluacion,
@@ -27,6 +29,10 @@ import {
   type VistaPreviaImportacionProgreso,
 } from '../types/contract';
 import type { MetodoEvaluacion } from '../types/actividad';
+import {
+  resolverPasoEstableParaEvaluacionHistorica,
+  type OpcionesVerificacionVersionBanco,
+} from '../adapters/operacionesCombinadasPasoIds';
 import {
   CLAVE_STORAGE_OPERACIONES_LEGADO,
   MATERIA_POR_DEFECTO_ID,
@@ -609,7 +615,110 @@ function clonarEvaluacion(ev: EvaluacionPaso): EvaluacionPaso {
   };
 }
 
-function clonarResolucion(res: ResolucionEjercicio): ResolucionEjercicio {
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+const FIRMA_CONTENIDO_BANCO_RE = /^fb-[a-f0-9]{32}$/;
+const FIRMA_CONTENIDO_EJERCICIO_RE = /^fe-[a-f0-9]{32}$/;
+
+function clonarHuellaBanco(
+  huella?: HuellaVersionBanco,
+  forzarImportado = false
+): HuellaVersionBanco | undefined {
+  if (!huella) return undefined;
+  const procedenciaEfectiva = forzarImportado ? ('importado' as const) : huella.procedencia;
+  return {
+    ...(huella.sha256Banco !== undefined ? { sha256Banco: huella.sha256Banco } : {}),
+    ...(huella.firmaContenidoBanco !== undefined
+      ? { firmaContenidoBanco: huella.firmaContenidoBanco }
+      : {}),
+    ...(huella.firmaContenidoEjercicio !== undefined
+      ? { firmaContenidoEjercicio: huella.firmaContenidoEjercicio }
+      : {}),
+    ...(procedenciaEfectiva !== undefined ? { procedencia: procedenciaEfectiva } : {}),
+  };
+}
+
+function clonarReferenciaBanco(
+  ref?: ReferenciaBancoProgreso,
+  forzarImportado = false
+): ReferenciaBancoProgreso | undefined {
+  if (!ref) return undefined;
+  // Solo se etiqueta como 'importado' cuando existen huellas estructurales o procedencia declarada,
+  // evitando alterar referencias históricas puras que únicamente contienen firma_ids.
+  const tieneMetadatosHuella =
+    ref.sha256Banco !== undefined ||
+    ref.firmaContenidoBanco !== undefined ||
+    ref.procedencia !== undefined;
+  const procedenciaEfectiva =
+    forzarImportado && tieneMetadatosHuella ? ('importado' as const) : ref.procedencia;
+  return {
+    materia: ref.materia,
+    ...(ref.moduloId !== undefined ? { moduloId: ref.moduloId } : {}),
+    total_ejercicios: ref.total_ejercicios,
+    firma_ids: ref.firma_ids,
+    ...(ref.sha256Banco !== undefined ? { sha256Banco: ref.sha256Banco } : {}),
+    ...(ref.firmaContenidoBanco !== undefined
+      ? { firmaContenidoBanco: ref.firmaContenidoBanco }
+      : {}),
+    ...(procedenciaEfectiva !== undefined ? { procedencia: procedenciaEfectiva } : {}),
+  };
+}
+
+function degradarProcedenciaExternaProgreso(progreso: ProgresoLocalV3): ProgresoLocalV3 {
+  const copia = clonarProgresoV3(progreso);
+  if (copia.banco_ref) {
+    copia.banco_ref = clonarReferenciaBanco(copia.banco_ref, true);
+  }
+  for (const ronda of copia.rondas) {
+    for (const res of ronda.resoluciones) {
+      if (res.huellaBanco) {
+        res.huellaBanco = clonarHuellaBanco(res.huellaBanco, true);
+      }
+    }
+  }
+  return copia;
+}
+
+function validarCamposHuella(
+  val: Record<string, unknown>,
+  ruta: string,
+  errores: string[],
+  permitirEjercicio: boolean
+): void {
+  if (val.sha256Banco !== undefined) {
+    if (typeof val.sha256Banco !== 'string' || !SHA256_HEX_RE.test(val.sha256Banco)) {
+      errores.push(`${ruta}.sha256Banco inválido (se esperaba SHA-256 hexadecimal de 64 caracteres).`);
+    }
+  }
+  if (val.firmaContenidoBanco !== undefined) {
+    if (
+      typeof val.firmaContenidoBanco !== 'string' ||
+      !FIRMA_CONTENIDO_BANCO_RE.test(val.firmaContenidoBanco)
+    ) {
+      errores.push(`${ruta}.firmaContenidoBanco inválido (formato esperado fb-<32hex>).`);
+    }
+  }
+  if (permitirEjercicio && val.firmaContenidoEjercicio !== undefined) {
+    if (
+      typeof val.firmaContenidoEjercicio !== 'string' ||
+      !FIRMA_CONTENIDO_EJERCICIO_RE.test(val.firmaContenidoEjercicio)
+    ) {
+      errores.push(`${ruta}.firmaContenidoEjercicio inválido (formato esperado fe-<32hex>).`);
+    }
+  }
+  if (
+    val.procedencia !== undefined &&
+    val.procedencia !== 'runtime_local' &&
+    val.procedencia !== 'importado'
+  ) {
+    errores.push(`${ruta}.procedencia inválido.`);
+  }
+}
+
+function clonarResolucion(
+  res: ResolucionEjercicio,
+  forzarImportado = false
+): ResolucionEjercicio {
+  const huella = clonarHuellaBanco(res.huellaBanco, forzarImportado);
   return {
     id: res.id,
     ejercicioId: res.ejercicioId,
@@ -618,11 +727,12 @@ function clonarResolucion(res: ResolucionEjercicio): ResolucionEjercicio {
     iniciada_en: res.iniciada_en,
     ...(res.finalizada_en !== undefined ? { finalizada_en: res.finalizada_en } : {}),
     pasos_esperados: res.pasos_esperados,
+    ...(huella ? { huellaBanco: huella } : {}),
     evaluaciones: res.evaluaciones.map(clonarEvaluacion),
   };
 }
 
-function clonarRonda(ronda: RondaAprendizaje): RondaAprendizaje {
+function clonarRonda(ronda: RondaAprendizaje, forzarImportado = false): RondaAprendizaje {
   return {
     id: ronda.id,
     nombre: ronda.nombre,
@@ -630,7 +740,7 @@ function clonarRonda(ronda: RondaAprendizaje): RondaAprendizaje {
     ...(ronda.moduloId !== undefined ? { moduloId: ronda.moduloId } : {}),
     creada_en: ronda.creada_en,
     ...(ronda.cerrada_en !== undefined ? { cerrada_en: ronda.cerrada_en } : {}),
-    resoluciones: ronda.resoluciones.map(clonarResolucion),
+    resoluciones: ronda.resoluciones.map((res) => clonarResolucion(res, forzarImportado)),
     evaluaciones_historicas: ronda.evaluaciones_historicas.map(clonarEvaluacion),
     ...(ronda.legado_v2_agregado
       ? {
@@ -660,18 +770,9 @@ export function clonarProgresoV3(progreso: ProgresoLocalV3): ProgresoLocalV3 {
     ...(progreso.moduloId !== undefined ? { moduloId: progreso.moduloId } : {}),
     actualizado_en: progreso.actualizado_en,
     ronda_activa_id: progreso.ronda_activa_id,
-    rondas: progreso.rondas.map(clonarRonda),
+    rondas: progreso.rondas.map((r) => clonarRonda(r, false)),
     ...(progreso.banco_ref
-      ? {
-          banco_ref: {
-            materia: progreso.banco_ref.materia,
-            ...(progreso.banco_ref.moduloId !== undefined
-              ? { moduloId: progreso.banco_ref.moduloId }
-              : {}),
-            total_ejercicios: progreso.banco_ref.total_ejercicios,
-            firma_ids: progreso.banco_ref.firma_ids,
-          },
-        }
+      ? { banco_ref: clonarReferenciaBanco(progreso.banco_ref) }
       : {}),
   };
 }
@@ -938,6 +1039,7 @@ export function iniciarResolucion(
     id?: string;
     iniciada_en?: string;
     modulo?: DescriptorModulo | string;
+    huellaBanco?: HuellaVersionBanco;
   }
 ): { progreso: ProgresoLocalV3; resolucion: ResolucionEjercicio } {
   const resMod = resolverModuloParaProgreso(progreso, params.modulo);
@@ -955,6 +1057,18 @@ export function iniciarResolucion(
       `El curso "${String(params.curso)}" no está permitido en el módulo "${moduloDestino.id}".`
     );
   }
+  if (params.huellaBanco !== undefined) {
+    const erroresHuella: string[] = [];
+    validarCamposHuella(
+      params.huellaBanco as unknown as Record<string, unknown>,
+      'huellaBanco',
+      erroresHuella,
+      true
+    );
+    if (erroresHuella.length > 0) {
+      throw new Error(erroresHuella[0]);
+    }
+  }
 
   const copia = clonarProgresoV3(progreso);
   const rondaId = params.rondaId ?? copia.ronda_activa_id;
@@ -969,6 +1083,7 @@ export function iniciarResolucion(
     copia.rondas.push(ronda);
   }
   const ahora = params.iniciada_en ?? new Date().toISOString();
+  const huellaClonada = clonarHuellaBanco(params.huellaBanco);
   const resolucion: ResolucionEjercicio = {
     id: params.id ?? generarId('res'),
     ejercicioId: params.ejercicioId,
@@ -976,11 +1091,275 @@ export function iniciarResolucion(
     rondaId: ronda.id,
     iniciada_en: ahora,
     pasos_esperados: Math.max(1, Math.trunc(params.pasosEsperados)),
+    ...(huellaClonada ? { huellaBanco: huellaClonada } : {}),
     evaluaciones: [],
   };
   ronda.resoluciones.push(resolucion);
   copia.actualizado_en = ahora;
   return { progreso: copia, resolucion };
+}
+
+export type ClasificacionEvaluacionPaso =
+  | {
+      tipo: 'estable';
+      pasoId: string;
+      claveAgrupacion: string;
+      origenResolucion: 'paso_id_estable' | 'alias_p11b_verificado' | 'historico_orden_verificado';
+      aliasLegado?: string;
+    }
+  | {
+      tipo: 'alias_no_verificado';
+      aliasLegado: string;
+      claveAgrupacion: string;
+    }
+  | {
+      tipo: 'historico_orden';
+      pasoOrden: number;
+      claveAgrupacion: string;
+    };
+
+const MARCA_VERIFICACION_INTERNA = Symbol('aula_verificacion_banco_interna');
+
+/**
+ * Evidencia sellada en memoria (no serializable en JSON) para uso exclusivo
+ * de comprobaciones internas controladas con hashes calculados independientemente.
+ * Ningún objeto procedente de JSON importado o de `resolucion.huellaBanco` puede
+ * suplantar esta marca.
+ */
+export interface EvidenciaVerificacionBancoInterna extends OpcionesVerificacionVersionBanco {
+  readonly [MARCA_VERIFICACION_INTERNA]: true;
+}
+
+export function crearVerificacionBancoInterna(
+  opciones: OpcionesVerificacionVersionBanco
+): EvidenciaVerificacionBancoInterna {
+  if (
+    'procedencia' in (opciones as Record<string, unknown>) &&
+    (opciones as Record<string, unknown>).procedencia !== undefined &&
+    (opciones as Record<string, unknown>).procedencia !== 'runtime_local'
+  ) {
+    throw new Error('No se puede crear evidencia interna de verificación desde datos importados.');
+  }
+  const evidencia: OpcionesVerificacionVersionBanco & {
+    [MARCA_VERIFICACION_INTERNA]: true;
+  } = {
+    ...(opciones.sha256Banco !== undefined ? { sha256Banco: opciones.sha256Banco } : {}),
+    ...(opciones.firmaContenidoBanco !== undefined
+      ? { firmaContenidoBanco: opciones.firmaContenidoBanco }
+      : {}),
+    ...(opciones.firmaContenidoEjercicio !== undefined
+      ? { firmaContenidoEjercicio: opciones.firmaContenidoEjercicio }
+      : {}),
+    ...(opciones.ejercicioId !== undefined ? { ejercicioId: opciones.ejercicioId } : {}),
+    [MARCA_VERIFICACION_INTERNA]: true,
+  };
+  return Object.freeze(evidencia);
+}
+
+function esEvidenciaVerificacionBancoInterna(
+  valor: unknown
+): valor is EvidenciaVerificacionBancoInterna {
+  return (
+    typeof valor === 'object' &&
+    valor !== null &&
+    (valor as Record<PropertyKey, unknown>)[MARCA_VERIFICACION_INTERNA] === true
+  );
+}
+
+export interface OpcionesClasificacionResolucion {
+  /**
+   * Evidencia interna sellada y no serializable de versión del banco original.
+   * Nunca debe construirse a partir de archivos JSON externos ni de huellas importadas.
+   */
+  verificacionBanco?: EvidenciaVerificacionBancoInterna;
+}
+
+export interface EvaluacionesClasificadasResolucion {
+  /** Evaluaciones que cuentan para el estado actual y métricas de pasos evaluados. */
+  actuales: Map<string, EvaluacionPaso>;
+  /** Evaluaciones históricas cuya correspondencia con un paso actual no puede demostrarse. */
+  historicasNoVerificadas: EvaluacionPaso[];
+  /** Historial cronológico agrupado por clave de paso actual (`id:<pasoId>` o `orden:<N>` en legado puro). */
+  historialPorClave: Map<string, EvaluacionPaso[]>;
+  /** Clasificación individual de cada evaluación por `ev.id`. */
+  clasificacionesPorEvalId: Map<string, ClasificacionEvaluacionPaso>;
+  /** Alias históricos que fueron verificados y vinculados a un `pasoId` estable. */
+  aliasesVerificadosPorPasoId: Map<string, string[]>;
+}
+
+/**
+ * Clasifica una evaluación dentro de su resolución aplicando la regla de procedencia:
+ * - Solo acepta `opciones.verificacionBanco` si posee la marca interna no serializable
+ *   emitida por `crearVerificacionBancoInterna` (rechazando objetos planos o importados).
+ * - Solo utiliza `resolucion.huellaBanco` como verificación automática cuando
+ *   `procedencia === 'runtime_local'` (nunca para huellas `'importado'` o sin procedencia).
+ * - Nunca utiliza `banco_ref.firma_ids`.
+ */
+export function clasificarEvaluacionResolucion(
+  ev: EvaluacionPaso,
+  resolucion: Pick<ResolucionEjercicio, 'ejercicioId' | 'huellaBanco'>,
+  opciones?: OpcionesClasificacionResolucion
+): ClasificacionEvaluacionPaso {
+  const verificacionInterna = esEvidenciaVerificacionBancoInterna(opciones?.verificacionBanco)
+    ? opciones.verificacionBanco
+    : undefined;
+  const verificacionEfectiva: OpcionesVerificacionVersionBanco | undefined = verificacionInterna
+    ? {
+        ...(verificacionInterna.sha256Banco !== undefined
+          ? { sha256Banco: verificacionInterna.sha256Banco }
+          : {}),
+        ...(verificacionInterna.firmaContenidoBanco !== undefined
+          ? { firmaContenidoBanco: verificacionInterna.firmaContenidoBanco }
+          : {}),
+        ...(verificacionInterna.firmaContenidoEjercicio !== undefined
+          ? { firmaContenidoEjercicio: verificacionInterna.firmaContenidoEjercicio }
+          : {}),
+        ejercicioId: verificacionInterna.ejercicioId ?? ev.ejercicioId,
+      }
+    : resolucion.huellaBanco && resolucion.huellaBanco.procedencia === 'runtime_local'
+    ? {
+        ...(resolucion.huellaBanco.sha256Banco !== undefined
+          ? { sha256Banco: resolucion.huellaBanco.sha256Banco }
+          : {}),
+        ...(resolucion.huellaBanco.firmaContenidoBanco !== undefined
+          ? { firmaContenidoBanco: resolucion.huellaBanco.firmaContenidoBanco }
+          : {}),
+        ...(resolucion.huellaBanco.firmaContenidoEjercicio !== undefined
+          ? { firmaContenidoEjercicio: resolucion.huellaBanco.firmaContenidoEjercicio }
+          : {}),
+        ejercicioId: resolucion.ejercicioId,
+      }
+    : undefined;
+
+  const res = resolverPasoEstableParaEvaluacionHistorica(ev, verificacionEfectiva);
+  if (res.estado === 'paso_id_estable') {
+    return {
+      tipo: 'estable',
+      pasoId: res.pasoId,
+      claveAgrupacion: res.claveAgrupacion,
+      origenResolucion: 'paso_id_estable',
+    };
+  }
+  if (res.estado === 'alias_p11b_resuelto') {
+    return {
+      tipo: 'estable',
+      pasoId: res.pasoId,
+      claveAgrupacion: res.claveAgrupacion,
+      origenResolucion: 'alias_p11b_verificado',
+      aliasLegado: res.aliasLegado,
+    };
+  }
+  if (res.estado === 'historico_orden_resuelto') {
+    return {
+      tipo: 'estable',
+      pasoId: res.pasoId,
+      claveAgrupacion: res.claveAgrupacion,
+      origenResolucion: 'historico_orden_verificado',
+    };
+  }
+  if (res.estado === 'alias_p11b_sin_verificar') {
+    return {
+      tipo: 'alias_no_verificado',
+      aliasLegado: res.aliasLegado,
+      claveAgrupacion: res.claveAgrupacion,
+    };
+  }
+  return {
+    tipo: 'historico_orden',
+    pasoOrden: res.pasoOrden,
+    claveAgrupacion: res.claveAgrupacion,
+  };
+}
+
+/**
+ * Clasifica todas las evaluaciones de una resolución separando con rigor:
+ * - pasos actuales (`actuales`: `pasoId` estable + alias/históricos verificados),
+ * - evaluaciones históricas no verificadas (`historicasNoVerificadas`).
+ *
+ * Para compatibilidad con resoluciones históricas puras anteriores a P11-B
+ * (únicamente registros sin `pasoId` y sin ningún `pasoId` estable ni alias),
+ * las evaluaciones por `pasoOrden` se conservan en `actuales`.
+ * En cuanto existen evaluaciones estables o alias P11-B no verificados, los
+ * registros no verificables NO incrementan `pasos_evaluados` ni completan el ejercicio.
+ */
+export function obtenerEvaluacionesClasificadasResolucion(
+  resolucion: ResolucionEjercicio | undefined | null,
+  opciones?: OpcionesClasificacionResolucion
+): EvaluacionesClasificadasResolucion {
+  const actuales = new Map<string, EvaluacionPaso>();
+  const historicasNoVerificadas: EvaluacionPaso[] = [];
+  const historialPorClave = new Map<string, EvaluacionPaso[]>();
+  const clasificacionesPorEvalId = new Map<string, ClasificacionEvaluacionPaso>();
+  const aliasesVerificadosPorPasoId = new Map<string, string[]>();
+
+  if (!resolucion) {
+    return {
+      actuales,
+      historicasNoVerificadas,
+      historialPorClave,
+      clasificacionesPorEvalId,
+      aliasesVerificadosPorPasoId,
+    };
+  }
+
+  const ordenadas = [...resolucion.evaluaciones].sort((a, b) => {
+    const diff = Date.parse(a.timestamp) - Date.parse(b.timestamp);
+    return diff !== 0 ? diff : 0;
+  });
+
+  let tieneEstable = false;
+  let tieneAliasNoVerificado = false;
+  const pares: Array<{ ev: EvaluacionPaso; clas: ClasificacionEvaluacionPaso }> = [];
+
+  for (const ev of ordenadas) {
+    const clas = clasificarEvaluacionResolucion(ev, resolucion, opciones);
+    clasificacionesPorEvalId.set(ev.id, clas);
+    if (clas.tipo === 'estable') tieneEstable = true;
+    if (clas.tipo === 'alias_no_verificado') tieneAliasNoVerificado = true;
+    pares.push({ ev, clas });
+  }
+
+  const esLegadoPuroPreP11B = !tieneEstable && !tieneAliasNoVerificado;
+
+  for (const { ev, clas } of pares) {
+    if (clas.tipo === 'estable') {
+      actuales.set(clas.claveAgrupacion, ev);
+      const lista = historialPorClave.get(clas.claveAgrupacion) ?? [];
+      lista.push(ev);
+      historialPorClave.set(clas.claveAgrupacion, lista);
+      if (clas.aliasLegado) {
+        const aliases = aliasesVerificadosPorPasoId.get(clas.pasoId) ?? [];
+        if (!aliases.includes(clas.aliasLegado)) aliases.push(clas.aliasLegado);
+        aliasesVerificadosPorPasoId.set(clas.pasoId, aliases);
+      }
+    } else if (clas.tipo === 'historico_orden' && esLegadoPuroPreP11B) {
+      actuales.set(clas.claveAgrupacion, ev);
+      const lista = historialPorClave.get(clas.claveAgrupacion) ?? [];
+      lista.push(ev);
+      historialPorClave.set(clas.claveAgrupacion, lista);
+    } else {
+      historicasNoVerificadas.push(ev);
+    }
+  }
+
+  return {
+    actuales,
+    historicasNoVerificadas,
+    historialPorClave,
+    clasificacionesPorEvalId,
+    aliasesVerificadosPorPasoId,
+  };
+}
+
+/**
+ * Devuelve únicamente las evaluaciones históricas no verificadas de una resolución,
+ * ordenadas cronológicamente sin modificar ningún registro.
+ */
+export function obtenerHistoricoNoVerificadoResolucion(
+  resolucion: ResolucionEjercicio | undefined | null,
+  opciones?: OpcionesClasificacionResolucion
+): EvaluacionPaso[] {
+  return obtenerEvaluacionesClasificadasResolucion(resolucion, opciones).historicasNoVerificadas;
 }
 
 /**
@@ -996,21 +1375,16 @@ export function obtenerClaveAgrupacionEvaluacion(
 }
 
 /**
- * Devuelve la última evaluación registrada para cada identidad de paso
- * (`pasoId` cuando existe; `pasoOrden` solo para registros históricos sin `pasoId`).
+ * Devuelve la última evaluación registrada para cada paso actual verificable
+ * (`pasoId` estable y alias/históricos verificados; o `pasoOrden` solo en
+ * resoluciones históricas puras anteriores a P11-B).
+ * Nunca incluye alias P11-B no verificados como pasos actuales.
  */
 export function obtenerUltimasEvaluacionesPorClavePaso(
-  resolucion: ResolucionEjercicio
+  resolucion: ResolucionEjercicio,
+  opciones?: OpcionesClasificacionResolucion
 ): Map<string, EvaluacionPaso> {
-  const ordenadas = [...resolucion.evaluaciones].sort((a, b) => {
-    const diff = Date.parse(a.timestamp) - Date.parse(b.timestamp);
-    return diff !== 0 ? diff : 0;
-  });
-  const porClave = new Map<string, EvaluacionPaso>();
-  for (const ev of ordenadas) {
-    porClave.set(obtenerClaveAgrupacionEvaluacion(ev), ev);
-  }
-  return porClave;
+  return obtenerEvaluacionesClasificadasResolucion(resolucion, opciones).actuales;
 }
 
 /**
@@ -1032,15 +1406,16 @@ export function obtenerUltimasEvaluacionesPorPaso(
 }
 
 /**
- * Deriva el estado de una resolución exclusivamente a partir de sus evaluaciones y pasos esperados.
- * Agrupa por identidad estable (`pasoId` cuando existe; `pasoOrden` en registros históricos sin `pasoId`).
- * Una resolución sin evaluaciones se considera 'no_realizado' (no iniciada).
+ * Deriva el estado de una resolución exclusivamente a partir de sus pasos actuales
+ * verificables y pasos esperados. Los alias P11-B no verificados nunca incrementan
+ * `pasos_evaluados` ni completan el ejercicio.
  */
 export function calcularEstadoResolucion(
-  resolucion: ResolucionEjercicio | undefined | null
+  resolucion: ResolucionEjercicio | undefined | null,
+  opciones?: OpcionesClasificacionResolucion
 ): EstadoResolucionEjercicio {
   if (!resolucion) return 'no_realizado';
-  const porPaso = obtenerUltimasEvaluacionesPorClavePaso(resolucion);
+  const porPaso = obtenerUltimasEvaluacionesPorClavePaso(resolucion, opciones);
   if (porPaso.size === 0) return 'no_realizado';
 
   const pasosRequeridos = Math.max(1, Math.trunc(resolucion.pasos_esperados));
@@ -1445,16 +1820,21 @@ export function obtenerUltimaResolucionEjercicio(
 }
 
 /**
- * Devuelve el historial cronológico de evaluaciones identificadas exactamente por `pasoId`.
- * Nunca incluye evaluaciones con distinto `pasoId` ni registros sin `pasoId`.
+ * Devuelve el historial cronológico de evaluaciones identificadas como pertenecientes
+ * al `pasoId` estable (incluyendo alias P11-B verificados cuando la versión esté demostrada).
+ * Nunca incluye alias no verificados, registros sin `pasoId` no verificados ni otros `pasoId`.
  */
 export function obtenerHistorialPasoPorId(
   resolucion: ResolucionEjercicio | undefined | null,
-  pasoId: string
+  pasoId: string,
+  opciones?: OpcionesClasificacionResolucion
 ): EvaluacionPaso[] {
   if (!resolucion) return [];
   return resolucion.evaluaciones
-    .filter((ev) => ev.pasoId === pasoId)
+    .filter((ev) => {
+      const clas = clasificarEvaluacionResolucion(ev, resolucion, opciones);
+      return clas.tipo === 'estable' && clas.pasoId === pasoId;
+    })
     .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
 }
 
@@ -1462,15 +1842,20 @@ export function obtenerHistorialPasoPorId(
  * Devuelve el historial cronológico completo de evaluaciones registradas para un paso
  * dentro de una resolución (incluye fallos previos y correcciones posteriores).
  *
- * - Si se especifica `opciones.pasoId`, filtra por identidad estable (`ev.pasoId === pasoId`)
- *   y nunca mezcla evaluaciones que tengan otro `pasoId` distinto, aunque compartan `pasoOrden`.
- *   Solo añade registros antiguos sin `pasoId` cuando `permitirFallbackOrden` sea `true`.
+ * - Si se especifica `opciones.pasoId`, incluye únicamente evaluaciones cuyo `pasoId`
+ *   efectivo (estable o alias P11-B verificado) coincida exactamente con `opciones.pasoId`.
+ *   Nunca incluye alias no verificados ni evaluaciones de otro `pasoId`.
+ *   Solo añade registros antiguos sin `pasoId` (no verificados) cuando `permitirFallbackOrden` sea `true`.
  * - Si no se especifica `opciones.pasoId`, mantiene el comportamiento histórico por `pasoOrden`.
  */
 export function obtenerHistorialPaso(
   resolucion: ResolucionEjercicio | undefined | null,
   pasoOrden: number,
-  opciones?: { pasoId?: string; permitirFallbackOrden?: boolean }
+  opciones?: {
+    pasoId?: string;
+    permitirFallbackOrden?: boolean;
+    verificacionBanco?: EvidenciaVerificacionBancoInterna;
+  }
 ): EvaluacionPaso[] {
   if (!resolucion) return [];
   if (opciones?.pasoId !== undefined) {
@@ -1478,8 +1863,14 @@ export function obtenerHistorialPaso(
     const permitirFallback = opciones.permitirFallbackOrden === true;
     return resolucion.evaluaciones
       .filter((ev) => {
-        if (ev.pasoId !== undefined) {
-          return ev.pasoId === pasoIdObjetivo;
+        const clas = clasificarEvaluacionResolucion(ev, resolucion, {
+          verificacionBanco: opciones.verificacionBanco,
+        });
+        if (clas.tipo === 'estable') {
+          return clas.pasoId === pasoIdObjetivo;
+        }
+        if (clas.tipo === 'alias_no_verificado') {
+          return false;
         }
         return permitirFallback && ev.pasoOrden === pasoOrden;
       })
@@ -2047,11 +2438,62 @@ export function proyectarASesionV2(
 
 export function exportarProgresoJSON(
   progreso: ProgresoLocalV3,
-  opciones?: { idsBanco?: Iterable<string>; exportado_en?: string; modulo?: DescriptorModulo | string }
+  opciones?: {
+    idsBanco?: Iterable<string>;
+    exportado_en?: string;
+    modulo?: DescriptorModulo | string;
+    huellaBanco?: {
+      sha256Banco?: string;
+      firmaContenidoBanco?: string;
+      procedencia?: ProcedenciaHuellaBanco;
+    };
+  }
 ): ExportacionProgresoJSON {
   const copia = clonarProgresoV3(progreso);
+  if (opciones?.huellaBanco) {
+    const erroresHuella: string[] = [];
+    validarCamposHuella(
+      opciones.huellaBanco as unknown as Record<string, unknown>,
+      'huellaBanco',
+      erroresHuella,
+      false
+    );
+    if (erroresHuella.length > 0) {
+      throw new Error(erroresHuella[0]);
+    }
+  }
   if (opciones?.idsBanco) {
-    copia.banco_ref = calcularFirmaIdsBanco(opciones.idsBanco, copia.materia, copia.moduloId);
+    const previa = copia.banco_ref;
+    const baseRef = calcularFirmaIdsBanco(opciones.idsBanco, copia.materia, copia.moduloId);
+    const sha256Banco = opciones.huellaBanco?.sha256Banco ?? previa?.sha256Banco;
+    const firmaContenidoBanco =
+      opciones.huellaBanco?.firmaContenidoBanco ?? previa?.firmaContenidoBanco;
+    // Nunca elevar una procedencia previamente marcada como 'importado' al exportar.
+    const procedencia =
+      previa?.procedencia === 'importado'
+        ? 'importado'
+        : opciones.huellaBanco?.procedencia ?? previa?.procedencia;
+    copia.banco_ref = {
+      ...baseRef,
+      ...(sha256Banco !== undefined ? { sha256Banco } : {}),
+      ...(firmaContenidoBanco !== undefined ? { firmaContenidoBanco } : {}),
+      ...(procedencia !== undefined ? { procedencia } : {}),
+    };
+  } else if (opciones?.huellaBanco && copia.banco_ref) {
+    const procedencia =
+      copia.banco_ref.procedencia === 'importado'
+        ? 'importado'
+        : opciones.huellaBanco.procedencia ?? copia.banco_ref.procedencia;
+    copia.banco_ref = {
+      ...copia.banco_ref,
+      ...(opciones.huellaBanco.sha256Banco !== undefined
+        ? { sha256Banco: opciones.huellaBanco.sha256Banco }
+        : {}),
+      ...(opciones.huellaBanco.firmaContenidoBanco !== undefined
+        ? { firmaContenidoBanco: opciones.huellaBanco.firmaContenidoBanco }
+        : {}),
+      ...(procedencia !== undefined ? { procedencia } : {}),
+    };
   }
 
   let totalResoluciones = 0;
@@ -2369,6 +2811,13 @@ export function validarEstructuraProgresoV3(
         if (!pasosEsperadosValidos) {
           errores.push(`${resPath}.pasos_esperados debe ser un entero positivo.`);
         }
+        if (res.huellaBanco !== undefined) {
+          if (!esObjetoPlano(res.huellaBanco)) {
+            errores.push(`${resPath}.huellaBanco debe ser un objeto.`);
+          } else {
+            validarCamposHuella(res.huellaBanco, `${resPath}.huellaBanco`, errores, true);
+          }
+        }
         if (!Array.isArray(res.evaluaciones)) {
           errores.push(`${resPath}.evaluaciones debe ser una lista.`);
         } else {
@@ -2508,6 +2957,7 @@ export function validarEstructuraProgresoV3(
       if (!esStringNoVacio(entrada.banco_ref.firma_ids)) {
         errores.push('progreso.banco_ref.firma_ids inválido.');
       }
+      validarCamposHuella(entrada.banco_ref, 'progreso.banco_ref', errores, false);
     }
   }
 
@@ -2535,7 +2985,8 @@ function combinarProgresos(
   for (const rEnt of entrante.rondas) {
     let rDest = resultado.rondas.find((r) => r.id === rEnt.id);
     if (!rDest) {
-      rDest = clonarRonda(rEnt);
+      // Todo dato entrante en una combinación se trata como externo ('importado').
+      rDest = clonarRonda(rEnt, true);
       resultado.rondas.push(rDest);
       rondasAnadidas += 1;
       resolucionesAnadidas += rEnt.resoluciones.length;
@@ -2560,7 +3011,8 @@ function combinarProgresos(
     for (const resEnt of rEnt.resoluciones) {
       const resDest = rDest.resoluciones.find((x) => x.id === resEnt.id);
       if (!resDest) {
-        rDest.resoluciones.push(clonarResolucion(resEnt));
+        // Las resoluciones añadidas desde `entrante` nunca heredan confianza 'runtime_local'.
+        rDest.resoluciones.push(clonarResolucion(resEnt, true));
         resolucionesAnadidas += 1;
         evaluacionesAnadidas += resEnt.evaluaciones.length;
       } else {
@@ -2596,7 +3048,8 @@ function combinarProgresos(
 
   resultado.actualizado_en = new Date().toISOString();
   if (!resultado.banco_ref && entrante.banco_ref) {
-    resultado.banco_ref = { ...entrante.banco_ref };
+    // Si el destino carecía de banco_ref, la referencia entrante se adopta como 'importado'.
+    resultado.banco_ref = clonarReferenciaBanco(entrante.banco_ref, true);
   }
 
   return {
@@ -2800,7 +3253,8 @@ export function importarProgresoJSON(
         idsEjerciciosAusentes: [],
       };
     }
-    progresoEntrante = clonarProgresoV3(parsed.progreso as ProgresoLocalV3);
+    // Frontera de confianza: toda huella procedente de un archivo JSON externo entra como 'importado'.
+    progresoEntrante = degradarProcedenciaExternaProgreso(parsed.progreso as ProgresoLocalV3);
     idsEjercicios = validacion.idsEjercicios;
   } else if (parsed.version === '2.0.0') {
     if (!moduloDestino.admiteLegadoV2) {
@@ -2855,7 +3309,8 @@ export function importarProgresoJSON(
         idsEjerciciosAusentes: [],
       };
     }
-    progresoEntrante = clonarProgresoV3(parsed as unknown as ProgresoLocalV3);
+    // Frontera de confianza: toda huella procedente de un archivo JSON externo entra como 'importado'.
+    progresoEntrante = degradarProcedenciaExternaProgreso(parsed as unknown as ProgresoLocalV3);
     idsEjercicios = validacion.idsEjercicios;
   } else {
     return {
@@ -3185,7 +3640,8 @@ export function obtenerDetalleCeldaMapaCalor(
   const enCurso: DiagnosticoEjercicioCelda[] = [];
 
   for (const ultimaRes of ultimaResPorEjercicio.values()) {
-    const ultimasPorClave = obtenerUltimasEvaluacionesPorClavePaso(ultimaRes);
+    const clasificadas = obtenerEvaluacionesClasificadasResolucion(ultimaRes);
+    const ultimasPorClave = clasificadas.actuales;
     const pasosEnCategoria: number[] = [];
     let pasosCorrectosCat = 0;
     let pasosIncorrectosCat = 0;
@@ -3193,15 +3649,6 @@ export function obtenerDetalleCeldaMapaCalor(
     let totalEvalCat = 0;
     let maxTimestamp = '';
     let maxMs = -1;
-
-    // Agrupar historial por identidad estable (pasoId si existe, o pasoOrden histórico).
-    const historialPorClave = new Map<string, EvaluacionPaso[]>();
-    for (const ev of ultimaRes.evaluaciones) {
-      const clave = obtenerClaveAgrupacionEvaluacion(ev);
-      const lista = historialPorClave.get(clave) ?? [];
-      lista.push(ev);
-      historialPorClave.set(clave, lista);
-    }
 
     for (const [clave, ultimaEv] of ultimasPorClave.entries()) {
       if (ultimaEv.curso !== curso || ultimaEv.categoria !== categoria) continue;
@@ -3211,7 +3658,7 @@ export function obtenerDetalleCeldaMapaCalor(
       } else {
         pasosIncorrectosCat += 1;
       }
-      const hist = historialPorClave.get(clave) ?? [ultimaEv];
+      const hist = clasificadas.historialPorClave.get(clave) ?? [ultimaEv];
       totalEvalCat += hist.length;
       if (ultimaEv.acierto && hist.some((ev) => !ev.acierto)) {
         tuvoFalloCorregido = true;
