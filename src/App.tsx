@@ -14,6 +14,8 @@ import { HeatmapPanel, type SeleccionCeldaMapaCalor } from './components/Heatmap
 import { MathDisplay } from './components/MathDisplay';
 import { StepPlayer } from './components/StepPlayer';
 import { TeacherPanel } from './components/TeacherPanel';
+import { generarPasoIdOperaciones } from './adapters/operacionesCombinadas';
+import { EVALUADOR_AUTOEVALUACION_ID } from './components/player/evaluators';
 import {
   OBJETIVOS_POR_CURSO,
   obtenerBancoPorCurso,
@@ -247,6 +249,9 @@ export default function App() {
       pasoOrden,
       categoria,
       acierto,
+      pasoId: generarPasoIdOperaciones(ejercicioActual.id, pasoOrden),
+      metodoEvaluacion: 'autoevaluacion',
+      evaluadorId: EVALUADOR_AUTOEVALUACION_ID,
     });
     if (debeCrearNueva) {
       setBorradorNuevoIntento(null);

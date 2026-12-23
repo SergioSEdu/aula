@@ -4,6 +4,8 @@
  * y el auditor interno scripts/audit_banco.py (Python/SymPy).
  */
 
+import type { MetodoEvaluacion } from './actividad';
+
 export type CursoESO = 'primaria6' | '1eso' | '2eso' | '3eso' | '4eso_a' | '4eso_b';
 
 export type CategoriaErrorId =
@@ -348,6 +350,12 @@ export interface EvaluacionPaso {
   rondaId: string;
   /** Distingue datos ya incluidos en el legado v2 frente a nuevas evaluaciones sin resolución. */
   origen?: OrigenEvaluacionHistorica;
+  /** Identificador estable opcional del paso evaluado (ausente en registros históricos). */
+  pasoId?: string;
+  /** Método opcional de evaluación aplicado al paso (ausente en registros históricos). */
+  metodoEvaluacion?: MetodoEvaluacion;
+  /** Identificador opcional del evaluador empleado (ausente en registros históricos). */
+  evaluadorId?: string;
 }
 
 export interface ResolucionEjercicio {

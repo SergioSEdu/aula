@@ -1,49 +1,45 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
   GitBranch,
   Lightbulb,
-  AlertTriangle,
   RotateCcw,
   X,
 } from 'lucide-react';
+import { adaptarEjercicioCombinado } from '../adapters/operacionesCombinadas';
 import {
-  CATEGORIAS_ERROR,
-  CURSOS_META,
+  MODULO_OPERACIONES_COMBINADAS,
+  obtenerCursoMetaModulo,
+  obtenerEtiquetaPasoModulo,
+  type DescriptorModulo,
+} from '../config/modulos';
+import type { ActividadAprendizaje, BloqueContenido } from '../types/actividad';
+import {
   MODALIDADES_ACTIVIDAD,
   NIVELES_DIFICULTAD,
   type CategoriaErrorId,
   type EjercicioCombinado,
   type EstadoResolucionEjercicio,
-  type NivelJerarquia,
   type ResolucionEjercicio,
 } from '../types/contract';
 import {
   obtenerHistorialPaso,
   obtenerUltimasEvaluacionesPorPaso,
 } from '../utils/progressStorage';
-import { MathDisplay } from './MathDisplay';
-
-const NIVEL_STYLE: Record<NivelJerarquia, { label: string; badge: string }> = {
-  parentesis: {
-    label: '1.º Paréntesis / corchetes',
-    badge: 'bg-blue-50 text-blue-900 border-blue-200',
-  },
-  potencias: {
-    label: '2.º Potencias / raíces / log',
-    badge: 'bg-violet-50 text-violet-900 border-violet-200',
-  },
-  mult_div: {
-    label: '3.º Producto / cociente',
-    badge: 'bg-amber-50 text-amber-900 border-amber-200',
-  },
-  suma_resta: {
-    label: '4.º Suma / resta',
-    badge: 'bg-emerald-50 text-emerald-900 border-emerald-200',
-  },
-};
+import {
+  ContenidoBloques,
+  RENDERIZADORES_POR_DEFECTO,
+  type RegistroRenderizadoresContenido,
+} from './player/contentRenderers';
+import {
+  EVALUADORES_POR_DEFECTO,
+  obtenerEvaluadorPorModo,
+  type RegistroEvaluadoresPaso,
+  type ResultadoEvaluacionPaso,
+} from './player/evaluators';
 
 const ESTADO_EJERCICIO_STYLE: Record<
   EstadoResolucionEjercicio,
@@ -67,11 +63,42 @@ const ESTADO_EJERCICIO_STYLE: Record<
   },
 };
 
-interface StepPlayerProps {
-  ejercicio: EjercicioCombinado;
+const CLASE_ETIQUETA_NEUTRA = 'bg-slate-100 text-slate-800 border-slate-200';
+
+function contieneBloqueLatex(bloques?: BloqueContenido[]): boolean {
+  if (!bloques) return false;
+  return bloques.some(
+    (b) => b && typeof b === 'object' && 'tipo' in b && b.tipo === 'expresion_latex'
+  );
+}
+
+function actividadUsaLatex(actividad: ActividadAprendizaje): boolean {
+  if (contieneBloqueLatex(actividad.enunciado)) return true;
+  if (contieneBloqueLatex(actividad.solucionFinal)) return true;
+  return actividad.pasos.some(
+    (p) => contieneBloqueLatex(p.contenido) || contieneBloqueLatex(p.alternativa?.contenido)
+  );
+}
+
+export interface StepPlayerProps {
+  /** Actividad multimateria en formato común (prioritaria si se indican ambas props). */
+  actividad?: ActividadAprendizaje;
+  /** Prop histórica retrocompatible: se adapta en tiempo de lectura a `ActividadAprendizaje`. */
+  ejercicio?: EjercicioCombinado;
+  /** Descriptor del módulo activo (por defecto, Operaciones combinadas). */
+  modulo?: DescriptorModulo;
+  /** Registro extensible de renderizadores de contenido. */
+  renderizadores?: RegistroRenderizadoresContenido;
+  /** Registro extensible de evaluadores de paso. */
+  evaluadores?: RegistroEvaluadoresPaso;
   onPrevEjercicio: () => void;
   onNextEjercicio: () => void;
-  onEvaluar: (pasoOrden: number, acierto: boolean, categoria: CategoriaErrorId) => void;
+  /** Callback histórico retrocompatible para módulos existentes. */
+  onEvaluar?: (pasoOrden: number, acierto: boolean, categoria: CategoriaErrorId) => void;
+  /** Callback común con trazabilidad completa del paso evaluado. */
+  onEvaluarActividad?: (
+    resultado: ResultadoEvaluacionPaso & { pasoOrden: number; pasoId: string }
+  ) => void;
   hasPrevEjercicio: boolean;
   hasNextEjercicio: boolean;
   rondaActivaId?: string;
@@ -84,10 +111,15 @@ interface StepPlayerProps {
 }
 
 export function StepPlayer({
+  actividad,
   ejercicio,
+  modulo,
+  renderizadores = RENDERIZADORES_POR_DEFECTO,
+  evaluadores = EVALUADORES_POR_DEFECTO,
   onPrevEjercicio,
   onNextEjercicio,
   onEvaluar,
+  onEvaluarActividad,
   hasPrevEjercicio,
   hasNextEjercicio,
   rondaActivaId,
@@ -98,19 +130,24 @@ export function StepPlayer({
   onIniciarNuevaResolucion,
   onCancelarNuevoIntento,
 }: StepPlayerProps) {
+  const moduloActivo = modulo ?? MODULO_OPERACIONES_COMBINADAS;
+  const esModuloHistorico = moduloActivo.esModuloHistoricoPorDefecto;
+
+  const actividadActiva = useMemo<ActividadAprendizaje | null>(() => {
+    if (actividad) return actividad;
+    if (ejercicio) return adaptarEjercicioCombinado(ejercicio);
+    return null;
+  }, [actividad, ejercicio]);
+
   const [pasoIdx, setPasoIdx] = useState(0); // 0 = enunciado inicial, 1..N = pasos
   const [mostrarAlternativo, setMostrarAlternativo] = useState(false);
   const [mostrarPista, setMostrarPista] = useState(false);
-  const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<CategoriaErrorId>(
-    ejercicio.categoria_principal
+  const [mostrarPistaPaso, setMostrarPistaPaso] = useState(false);
+  const [categoriaSeleccionada, setCategoriaSeleccionada] = useState<string>(
+    actividadActiva?.categoriaPrincipalId ?? moduloActivo.categorias[0]?.id ?? ''
   );
   const [forzarFallbackTexto, setForzarFallbackTexto] = useState(false);
-
-  const nivelLabel =
-    NIVELES_DIFICULTAD.find((n) => n.id === ejercicio.dificultad)?.label ?? ejercicio.dificultad;
-  const modalidadLabel = ejercicio.modalidad
-    ? MODALIDADES_ACTIVIDAD.find((m) => m.id === ejercicio.modalidad)?.label ?? ejercicio.modalidad
-    : null;
+  const [errorEvaluacion, setErrorEvaluacion] = useState<string | null>(null);
 
   const ultimasPorPaso = useMemo(
     () => (resolucionActual ? obtenerUltimasEvaluacionesPorPaso(resolucionActual) : new Map()),
@@ -125,31 +162,43 @@ export function StepPlayer({
     return map;
   }, [ultimasPorPaso]);
 
+  const actividadId = actividadActiva?.id ?? '';
+  const categoriaPrincipalId = actividadActiva?.categoriaPrincipalId ?? '';
+
   useEffect(() => {
     setPasoIdx(0);
     setMostrarAlternativo(false);
     setMostrarPista(false);
-    setCategoriaSeleccionada(ejercicio.categoria_principal);
-  }, [ejercicio.id, ejercicio.categoria_principal, rondaActivaId]);
+    setMostrarPistaPaso(false);
+    setErrorEvaluacion(null);
+    if (categoriaPrincipalId) {
+      setCategoriaSeleccionada(categoriaPrincipalId);
+    }
+  }, [actividadId, categoriaPrincipalId, rondaActivaId]);
 
-  const totalPasos = ejercicio.pasos.length;
-  const pasoActual = pasoIdx > 0 ? ejercicio.pasos[pasoIdx - 1] : null;
-  const enFinal = pasoIdx === totalPasos;
+  const pasos = actividadActiva?.pasos ?? [];
+  const totalPasos = pasos.length;
+  const pasoActual = pasoIdx > 0 ? pasos[pasoIdx - 1] ?? null : null;
+  const enFinal = totalPasos > 0 && pasoIdx === totalPasos;
 
   // Al cambiar de paso o de resolución, proponer la última categoría evaluada para ese paso
   // o la categoría propia del paso sin arrastrar la del paso anterior.
   useEffect(() => {
+    setMostrarPistaPaso(false);
+    setErrorEvaluacion(null);
     if (!pasoActual) {
-      setCategoriaSeleccionada(ejercicio.categoria_principal);
+      if (categoriaPrincipalId) {
+        setCategoriaSeleccionada(categoriaPrincipalId);
+      }
       return;
     }
     if (nuevoIntentoPendiente) {
-      setCategoriaSeleccionada(pasoActual.categoria_error);
+      setCategoriaSeleccionada(pasoActual.categoriaId);
       return;
     }
     const previa = ultimasPorPaso.get(pasoActual.orden);
-    setCategoriaSeleccionada(previa ? previa.categoria : pasoActual.categoria_error);
-  }, [pasoActual, ultimasPorPaso, ejercicio.categoria_principal, nuevoIntentoPendiente]);
+    setCategoriaSeleccionada(previa ? previa.categoria : pasoActual.categoriaId);
+  }, [pasoActual, ultimasPorPaso, categoriaPrincipalId, nuevoIntentoPendiente]);
 
   const historialPasoActual = useMemo(
     () =>
@@ -159,23 +208,108 @@ export function StepPlayer({
     [resolucionActual, pasoActual, nuevoIntentoPendiente]
   );
 
-  const marcarAutoevaluacion = (acierto: boolean) => {
-    const orden = pasoActual ? pasoActual.orden : 1;
-    onEvaluar(orden, acierto, categoriaSeleccionada);
-  };
+  const tieneBloquesLatex = useMemo(
+    () => (actividadActiva ? actividadUsaLatex(actividadActiva) : false),
+    [actividadActiva]
+  );
+
+  if (!actividadActiva) {
+    return (
+      <div
+        role="alert"
+        className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-600"
+      >
+        No se ha proporcionado ninguna actividad para mostrar en el reproductor.
+      </div>
+    );
+  }
+
+  const nivelLabel =
+    NIVELES_DIFICULTAD.find((n) => n.id === actividadActiva.dificultad)?.label ??
+    actividadActiva.dificultad;
+  const modalidadLabel = actividadActiva.modalidad
+    ? MODALIDADES_ACTIVIDAD.find((m) => m.id === actividadActiva.modalidad)?.label ??
+      actividadActiva.modalidad
+    : null;
+  const cursoNombre =
+    obtenerCursoMetaModulo(moduloActivo, actividadActiva.cursoId)?.nombre ??
+    actividadActiva.cursoId;
 
   const estadoMeta = ESTADO_EJERCICIO_STYLE[estadoEjercicio];
 
+  const etiquetaPasoActual = pasoActual?.etiquetaId
+    ? obtenerEtiquetaPasoModulo(moduloActivo, pasoActual.etiquetaId)
+    : null;
+
+  const etiquetaPasoTexto = etiquetaPasoActual
+    ? etiquetaPasoActual.orden
+      ? `${etiquetaPasoActual.orden} ${etiquetaPasoActual.label}`
+      : etiquetaPasoActual.label
+    : null;
+  const etiquetaPasoClase = etiquetaPasoActual?.className ?? CLASE_ETIQUETA_NEUTRA;
+
+  const evaluadorPasoActual = pasoActual
+    ? obtenerEvaluadorPorModo(evaluadores, pasoActual.evaluacion.modo)
+    : null;
+
+  const autoevaluacionDisponible =
+    pasoActual !== null &&
+    pasoActual.evaluacion.modo === 'autoevaluacion' &&
+    evaluadorPasoActual !== null;
+
+  const marcarAutoevaluacion = (acierto: boolean) => {
+    if (!pasoActual || !evaluadorPasoActual || pasoActual.evaluacion.modo !== 'autoevaluacion') {
+      return;
+    }
+    try {
+      const resultado = evaluadorPasoActual.evaluar(
+        { acierto, categoriaId: categoriaSeleccionada },
+        pasoActual.evaluacion,
+        {
+          modulo: moduloActivo,
+          actividadId: actividadActiva.id,
+          paso: pasoActual,
+        }
+      );
+      setErrorEvaluacion(null);
+      onEvaluarActividad?.({
+        ...resultado,
+        pasoOrden: pasoActual.orden,
+        pasoId: pasoActual.id,
+      });
+      onEvaluar?.(
+        pasoActual.orden,
+        resultado.correcto,
+        resultado.categoriaId as CategoriaErrorId
+      );
+    } catch (err) {
+      setErrorEvaluacion(
+        err instanceof Error ? err.message : 'No se pudo registrar la evaluación del paso.'
+      );
+    }
+  };
+
+  const preguntaAutoevaluacion =
+    pasoActual && pasoActual.evaluacion.modo === 'autoevaluacion' && pasoActual.evaluacion.pregunta
+      ? pasoActual.evaluacion.pregunta
+      : esModuloHistorico
+      ? '¿Lo hiciste bien en tu cuaderno?'
+      : '¿Has resuelto correctamente este paso?';
+
+  const tienePorque = Boolean(pasoActual?.explicaciones?.porque);
+  const tienePorqueNo = Boolean(pasoActual?.explicaciones?.porqueNo);
+  const notaExplicacion = pasoActual?.explicaciones?.nota;
+
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-      {/* Cabecera compacta del ejercicio */}
+      {/* Cabecera compacta de la actividad */}
       <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
           <span className="font-mono font-semibold text-slate-900 tabular-nums">
-            {ejercicio.id}
+            {actividadActiva.id}
           </span>
           <span aria-hidden="true">·</span>
-          <span>{ejercicio.bloque}</span>
+          <span>{actividadActiva.bloque}</span>
           <span aria-hidden="true">·</span>
           <span className="font-medium text-slate-800">{nivelLabel}</span>
           {modalidadLabel && (
@@ -184,14 +318,16 @@ export function StepPlayer({
               <span>{modalidadLabel}</span>
             </>
           )}
-          {ejercicio.es_trampa && (
+          {actividadActiva.esTrampa && (
             <>
               <span aria-hidden="true">·</span>
               <span className="font-medium text-amber-800">Caso trampa</span>
             </>
           )}
           <span aria-hidden="true">·</span>
-          <span>{ejercicio.origen === 'curado' ? 'Caso curado' : 'Semilla determinista'}</span>
+          <span>
+            {actividadActiva.origen === 'curado' ? 'Caso curado' : 'Semilla determinista'}
+          </span>
           {nombreRondaActiva && (
             <>
               <span aria-hidden="true">·</span>
@@ -205,20 +341,22 @@ export function StepPlayer({
           )}
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setForzarFallbackTexto((v) => !v)}
-            className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            {forzarFallbackTexto ? 'Usar KaTeX' : 'Vista texto plano'}
-          </button>
+          {tieneBloquesLatex && (
+            <button
+              type="button"
+              onClick={() => setForzarFallbackTexto((v) => !v)}
+              className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              {forzarFallbackTexto ? 'Usar KaTeX' : 'Vista texto plano'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onPrevEjercicio}
             disabled={!hasPrevEjercicio}
             className="p-1.5 text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            title="Ejercicio anterior"
-            aria-label="Ejercicio anterior"
+            title="Actividad anterior"
+            aria-label="Actividad anterior"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -227,8 +365,8 @@ export function StepPlayer({
             onClick={onNextEjercicio}
             disabled={!hasNextEjercicio}
             className="p-1.5 text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            title="Ejercicio siguiente"
-            aria-label="Ejercicio siguiente"
+            title="Actividad siguiente"
+            aria-label="Actividad siguiente"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -261,54 +399,67 @@ export function StepPlayer({
 
       {nuevoIntentoPendiente && (
         <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-950">
-          <strong>Nuevo intento preparado:</strong> tu resolución anterior sigue intacta. El nuevo intento se creará y guardará únicamente cuando evalúes el primer paso.
+          <strong>Nuevo intento preparado:</strong> tu resolución anterior sigue intacta. El nuevo
+          intento se creará y guardará únicamente cuando evalúes el primer paso.
         </div>
       )}
 
       {/* Enunciado principal */}
       <div className="p-6 md:p-8 border-b border-slate-100">
         <div className="text-xs font-medium text-slate-500 mb-2">
-          Enunciado ({CURSOS_META.find((c) => c.id === ejercicio.curso)?.nombre ?? ejercicio.curso})
+          Enunciado ({cursoNombre})
         </div>
-        {ejercicio.contexto && (
+        {actividadActiva.titulo && (
+          <h3 className="text-base font-semibold text-slate-900 mb-2">{actividadActiva.titulo}</h3>
+        )}
+        {actividadActiva.contexto && (
           <p className="text-sm text-slate-700 leading-relaxed mb-3">
-            {ejercicio.contexto}
+            {actividadActiva.contexto}
           </p>
         )}
         <div className="py-4 px-5 bg-slate-50 border border-slate-200 rounded-lg text-slate-900">
-          {forzarFallbackTexto ? (
-            <div className="math-fallback text-lg md:text-xl font-medium">
-              {ejercicio.expresion_texto}
-            </div>
-          ) : (
-            <MathDisplay
-              latex={ejercicio.expresion_latex}
-              fallback={ejercicio.expresion_texto}
-              displayMode
-              className="text-lg md:text-xl"
-            />
-          )}
+          <ContenidoBloques
+            bloques={actividadActiva.enunciado}
+            registro={renderizadores}
+            contexto={{
+              forzarTextoPlano: forzarFallbackTexto,
+              className: tieneBloquesLatex ? 'text-lg md:text-xl' : '',
+            }}
+          />
         </div>
 
-        {ejercicio.control_dominio && ejercicio.control_dominio.tipo !== 'valido' && (
-          <div className="mt-4 flex items-start gap-2.5 px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-950">
-            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" />
-            <div>
-              <span className="font-semibold">Control de dominio activado: </span>
-              <span>{ejercicio.control_dominio.detalle}</span>
-            </div>
+        {actividadActiva.avisos && actividadActiva.avisos.length > 0 && (
+          <div className="mt-4 space-y-2">
+            {actividadActiva.avisos.map((aviso, idx) => (
+              <div
+                key={`${aviso.tipo}-${idx}`}
+                className="flex items-start gap-2.5 px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-950"
+              >
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" />
+                <div>
+                  <span className="font-semibold">{aviso.titulo}: </span>
+                  <span>{aviso.detalle}</span>
+                </div>
+              </div>
+            ))}
           </div>
         )}
 
-        <div className="mt-4 text-sm text-slate-600">
-          <span className="font-semibold text-slate-800">Trampa habitual: </span>
-          {ejercicio.trampa_habitual}
-        </div>
+        {actividadActiva.trampaHabitual && (
+          <div className="mt-4 text-sm text-slate-600">
+            <span className="font-semibold text-slate-800">Trampa habitual: </span>
+            {actividadActiva.trampaHabitual}
+          </div>
+        )}
       </div>
 
       {/* Selector directo y navegación de pasos */}
       <div className="px-6 py-4 border-b border-slate-100 bg-white flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Pasos de resolución">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="tablist"
+          aria-label="Pasos de resolución"
+        >
           <button
             type="button"
             role="tab"
@@ -325,12 +476,12 @@ export function StepPlayer({
           >
             Inicio
           </button>
-          {ejercicio.pasos.map((p, idx) => {
+          {pasos.map((p, idx) => {
             const target = idx + 1;
             const estado = evaluaciones[p.orden];
             return (
               <button
-                key={p.orden}
+                key={p.id}
                 type="button"
                 role="tab"
                 aria-selected={pasoIdx === target}
@@ -400,13 +551,29 @@ export function StepPlayer({
       <div className="p-6 md:p-8 space-y-6">
         {!pasoActual ? (
           <div className="text-sm text-slate-600 leading-relaxed space-y-3">
-            <p className="font-medium text-slate-900">
-              Antes de revelar el paso 1, resuélvelo en papel respetando la leyenda de colores.
-            </p>
-            <p>
-              Cuando estés listo, pulsa <strong>Siguiente</strong> para contrastar tu primer movimiento, leer el <em>por qué</em> y el <em>por qué no</em>, y registrar tu autoevaluación en tu progreso.
-            </p>
-            {ejercicio.pista && (
+            {esModuloHistorico ? (
+              <>
+                <p className="font-medium text-slate-900">
+                  Antes de revelar el paso 1, resuélvelo en papel respetando la leyenda de colores.
+                </p>
+                <p>
+                  Cuando estés listo, pulsa <strong>Siguiente</strong> para contrastar tu primer
+                  movimiento, leer el <em>por qué</em> y el <em>por qué no</em>, y registrar tu
+                  autoevaluación en tu progreso.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-medium text-slate-900">
+                  Antes de revelar el paso 1, reflexiona sobre tu respuesta.
+                </p>
+                <p>
+                  Cuando estés listo, pulsa <strong>Siguiente</strong> para contrastar el primer
+                  paso, leer la explicación y registrar tu autoevaluación.
+                </p>
+              </>
+            )}
+            {actividadActiva.pista && (
               <div className="pt-1">
                 <button
                   type="button"
@@ -419,14 +586,14 @@ export function StepPlayer({
                 {mostrarPista && (
                   <div className="mt-2.5 px-4 py-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
                     <span className="font-semibold text-slate-900">Pista: </span>
-                    {ejercicio.pista}
+                    {actividadActiva.pista}
                   </div>
                 )}
               </div>
             )}
-            {ejercicio.puente_espiral && (
+            {actividadActiva.puenteEspiral && (
               <p className="text-xs text-slate-500">
-                Conexión en espiral: {ejercicio.puente_espiral}
+                Conexión en espiral: {actividadActiva.puenteEspiral}
               </p>
             )}
           </div>
@@ -435,200 +602,272 @@ export function StepPlayer({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-semibold text-slate-900 tabular-nums">
-                  Paso {pasoActual.orden} de {totalPasos}: {pasoActual.regla}
+                  Paso {pasoActual.orden} de {totalPasos}: {pasoActual.titulo}
                 </span>
-                <span
-                  className={`inline-block px-2 py-0.5 text-xs font-medium rounded border ${NIVEL_STYLE[pasoActual.nivel].badge}`}
-                >
-                  {NIVEL_STYLE[pasoActual.nivel].label}
-                </span>
+                {etiquetaPasoTexto && (
+                  <span
+                    className={`inline-block px-2 py-0.5 text-xs font-medium rounded border ${etiquetaPasoClase}`}
+                  >
+                    {etiquetaPasoTexto}
+                  </span>
+                )}
               </div>
-              {pasoActual.camino_alternativo && (
-                <button
-                  type="button"
-                  onClick={() => setMostrarAlternativo((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
-                >
-                  <GitBranch className="w-3.5 h-3.5" />
-                  {mostrarAlternativo ? 'Ocultar camino alternativo' : 'Ver camino alternativo'}
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {pasoActual.pista && (
+                  <button
+                    type="button"
+                    onClick={() => setMostrarPistaPaso((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Lightbulb className="w-3.5 h-3.5" />
+                    {mostrarPistaPaso ? 'Ocultar pista' : 'Ver pista'}
+                  </button>
+                )}
+                {pasoActual.alternativa && (
+                  <button
+                    type="button"
+                    onClick={() => setMostrarAlternativo((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <GitBranch className="w-3.5 h-3.5" />
+                    {mostrarAlternativo ? 'Ocultar camino alternativo' : 'Ver camino alternativo'}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {mostrarPistaPaso && pasoActual.pista && (
+              <div className="px-4 py-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                <span className="font-semibold text-slate-900">Pista del paso: </span>
+                {pasoActual.pista}
+              </div>
+            )}
 
             <div className="py-4 px-5 bg-slate-50 border border-slate-200 rounded-lg">
-              {forzarFallbackTexto ? (
-                <div className="math-fallback text-lg font-medium text-slate-900">
-                  {pasoActual.expresion_texto}
-                </div>
-              ) : (
-                <MathDisplay
-                  latex={pasoActual.expresion_latex}
-                  fallback={pasoActual.expresion_texto}
-                  displayMode
-                  className="text-lg text-slate-900"
-                />
-              )}
+              <ContenidoBloques
+                bloques={pasoActual.contenido}
+                registro={renderizadores}
+                contexto={{
+                  forzarTextoPlano: forzarFallbackTexto,
+                  className: tieneBloquesLatex ? 'text-lg text-slate-900' : 'text-slate-900',
+                }}
+              />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="p-4 rounded-lg bg-emerald-50/70 border border-emerald-200">
-                <div className="text-xs font-semibold text-emerald-900 mb-1">
-                  ✓ Por qué se aplica este paso
-                </div>
-                <p className="text-sm text-emerald-950 leading-relaxed">{pasoActual.por_que}</p>
+            {(tienePorque || tienePorqueNo) && (
+              <div
+                className={`grid grid-cols-1 ${
+                  tienePorque && tienePorqueNo ? 'md:grid-cols-2' : ''
+                } gap-4`}
+              >
+                {tienePorque && (
+                  <div className="p-4 rounded-lg bg-emerald-50/70 border border-emerald-200">
+                    <div className="text-xs font-semibold text-emerald-900 mb-1">
+                      {esModuloHistorico
+                        ? '✓ Por qué se aplica este paso'
+                        : '✓ Explicación del paso'}
+                    </div>
+                    <p className="text-sm text-emerald-950 leading-relaxed">
+                      {pasoActual.explicaciones?.porque}
+                    </p>
+                  </div>
+                )}
+                {tienePorqueNo && (
+                  <div className="p-4 rounded-lg bg-red-50/70 border border-red-200">
+                    <div className="text-xs font-semibold text-red-900 mb-1">
+                      {esModuloHistorico
+                        ? '✗ Por qué NO lo contrario'
+                        : '✗ Error frecuente a evitar'}
+                    </div>
+                    <p className="text-sm text-red-950 leading-relaxed">
+                      {pasoActual.explicaciones?.porqueNo}
+                    </p>
+                  </div>
+                )}
               </div>
-              <div className="p-4 rounded-lg bg-red-50/70 border border-red-200">
-                <div className="text-xs font-semibold text-red-900 mb-1">
-                  ✗ Por qué NO lo contrario
-                </div>
-                <p className="text-sm text-red-950 leading-relaxed">{pasoActual.por_que_no}</p>
-              </div>
-            </div>
+            )}
 
-            {mostrarAlternativo && pasoActual.camino_alternativo && (
+            {notaExplicacion && (
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                <span className="font-semibold text-slate-900">Nota: </span>
+                {notaExplicacion}
+              </div>
+            )}
+
+            {mostrarAlternativo && pasoActual.alternativa && (
               <div className="p-4 rounded-lg bg-blue-50/60 border border-blue-200 space-y-2">
                 <div className="text-xs font-semibold text-blue-900">
-                  Camino alternativo válido: {pasoActual.camino_alternativo.titulo}
+                  Camino alternativo válido: {pasoActual.alternativa.titulo}
                 </div>
-                {forzarFallbackTexto ? (
-                  <div className="math-fallback text-sm text-blue-950">
-                    {pasoActual.camino_alternativo.expresion_texto}
-                  </div>
-                ) : (
-                  <MathDisplay
-                    latex={pasoActual.camino_alternativo.expresion_latex}
-                    fallback={pasoActual.camino_alternativo.expresion_texto}
-                    displayMode
-                    className="text-blue-950"
-                  />
+                <ContenidoBloques
+                  bloques={pasoActual.alternativa.contenido}
+                  registro={renderizadores}
+                  contexto={{
+                    forzarTextoPlano: forzarFallbackTexto,
+                    variante: 'info',
+                    className: 'text-sm',
+                  }}
+                />
+                {pasoActual.alternativa.nota && (
+                  <p className="text-xs text-blue-900">{pasoActual.alternativa.nota}</p>
                 )}
-                <p className="text-xs text-blue-900">{pasoActual.camino_alternativo.nota}</p>
               </div>
             )}
 
-            {enFinal && (
-              <div className="space-y-3">
-                <div className="p-4 rounded-lg bg-slate-900 text-white flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <div className="text-xs text-slate-300 mb-1">Solución final verificada</div>
-                    {forzarFallbackTexto ? (
-                      <div className="math-fallback text-xl font-semibold">
-                        {ejercicio.solucion_texto}
+            {enFinal &&
+              ((actividadActiva.solucionFinal && actividadActiva.solucionFinal.length > 0) ||
+                actividadActiva.reflexionFinal) && (
+                <div className="space-y-3">
+                  {actividadActiva.solucionFinal && actividadActiva.solucionFinal.length > 0 && (
+                    <div className="p-4 rounded-lg bg-slate-900 text-white flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <div className="text-xs text-slate-300 mb-1">
+                          {esModuloHistorico ? 'Solución final verificada' : 'Solución final'}
+                        </div>
+                        <ContenidoBloques
+                          bloques={actividadActiva.solucionFinal}
+                          registro={renderizadores}
+                          contexto={{
+                            forzarTextoPlano: forzarFallbackTexto,
+                            variante: 'invertido',
+                            className: tieneBloquesLatex ? 'text-xl text-white' : 'text-white',
+                          }}
+                        />
                       </div>
-                    ) : (
-                      <MathDisplay
-                        latex={ejercicio.solucion_latex}
-                        fallback={ejercicio.solucion_texto}
-                        className="text-xl text-white"
-                      />
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onNextEjercicio}
-                    disabled={!hasNextEjercicio}
-                    className="px-4 py-2 text-xs font-semibold bg-white text-slate-900 rounded-md hover:bg-slate-100 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    Siguiente ejercicio
-                  </button>
+                      <button
+                        type="button"
+                        onClick={onNextEjercicio}
+                        disabled={!hasNextEjercicio}
+                        className="px-4 py-2 text-xs font-semibold bg-white text-slate-900 rounded-md hover:bg-slate-100 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        Siguiente actividad
+                      </button>
+                    </div>
+                  )}
+                  {actividadActiva.reflexionFinal && (
+                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
+                      <span className="font-semibold text-slate-900">Idea clave: </span>
+                      {actividadActiva.reflexionFinal}
+                    </div>
+                  )}
                 </div>
-                {ejercicio.reflexion_final && (
-                  <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
-                    <span className="font-semibold text-slate-900">Idea clave: </span>
-                    {ejercicio.reflexion_final}
-                  </div>
-                )}
-              </div>
-            )}
+              )}
 
-            {/* Autoevaluación del paso y selector de categoría de error */}
+            {/* Evaluación del paso mediante el registro desacoplado */}
             <div className="pt-4 border-t border-slate-200 space-y-2.5">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-xs font-medium text-slate-700">
-                    ¿Lo hiciste bien en tu cuaderno?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => marcarAutoevaluacion(true)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      !nuevoIntentoPendiente && evaluaciones[pasoActual.orden] === true
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
-                    }`}
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    Sí
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => marcarAutoevaluacion(false)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      !nuevoIntentoPendiente && evaluaciones[pasoActual.orden] === false
-                        ? 'bg-red-700 text-white border-red-700'
-                        : 'bg-white text-red-800 border-red-300 hover:bg-red-50'
-                    }`}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    No
-                  </button>
-                </div>
+              {autoevaluacionDisponible ? (
+                <>
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="text-xs font-medium text-slate-700">
+                        {preguntaAutoevaluacion}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => marcarAutoevaluacion(true)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          !nuevoIntentoPendiente && evaluaciones[pasoActual.orden] === true
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        Sí
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => marcarAutoevaluacion(false)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          !nuevoIntentoPendiente && evaluaciones[pasoActual.orden] === false
+                            ? 'bg-red-700 text-white border-red-700'
+                            : 'bg-white text-red-800 border-red-300 hover:bg-red-50'
+                        }`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        No
+                      </button>
+                    </div>
 
-                <label className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                  <span className="font-medium text-slate-700">Categoría de este paso:</span>
-                  <select
-                    value={categoriaSeleccionada}
-                    onChange={(e) => setCategoriaSeleccionada(e.target.value as CategoriaErrorId)}
-                    className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900"
-                  >
-                    {CATEGORIAS_ERROR.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+                    <label className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                      <span className="font-medium text-slate-700">Categoría de este paso:</span>
+                      <select
+                        value={categoriaSeleccionada}
+                        onChange={(e) => setCategoriaSeleccionada(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      >
+                        {moduloActivo.categorias.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
 
-              {historialPasoActual.length === 0 ? (
-                <div className="text-[11px] text-slate-500">
-                  Primera evaluación de este paso.
-                </div>
-              ) : (
-                <div className="text-[11px] text-slate-600 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="font-medium text-slate-700">
-                    Estás reevaluando este paso.
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Resultado actual:{' '}
-                    <strong
-                      className={
-                        historialPasoActual[historialPasoActual.length - 1].acierto
-                          ? 'text-emerald-800'
-                          : 'text-red-800'
-                      }
+                  {errorEvaluacion && (
+                    <div
+                      role="alert"
+                      className="text-xs text-red-800 bg-red-50 border border-red-200 rounded-md px-3 py-2"
                     >
-                      {historialPasoActual[historialPasoActual.length - 1].acierto
-                        ? 'Correcto'
-                        : 'Incorrecto'}
-                    </strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-slate-500">
-                    {historialPasoActual.length === 1
-                      ? '1 evaluación registrada en este intento'
-                      : `${historialPasoActual.length} evaluaciones registradas (se conserva el historial)`}
-                  </span>
-                  {historialPasoActual.some((ev) => !ev.acierto) &&
-                    historialPasoActual[historialPasoActual.length - 1].acierto && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-semibold text-emerald-800">
-                          Fallo previo corregido.
-                        </span>
-                      </>
-                    )}
+                      {errorEvaluacion}
+                    </div>
+                  )}
+
+                  {historialPasoActual.length === 0 ? (
+                    <div className="text-[11px] text-slate-500">
+                      Primera evaluación de este paso.
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-600 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-medium text-slate-700">
+                        Estás reevaluando este paso.
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        Resultado actual:{' '}
+                        <strong
+                          className={
+                            historialPasoActual[historialPasoActual.length - 1].acierto
+                              ? 'text-emerald-800'
+                              : 'text-red-800'
+                          }
+                        >
+                          {historialPasoActual[historialPasoActual.length - 1].acierto
+                            ? 'Correcto'
+                            : 'Incorrecto'}
+                        </strong>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-slate-500">
+                        {historialPasoActual.length === 1
+                          ? '1 evaluación registrada en este intento'
+                          : `${historialPasoActual.length} evaluaciones registradas (se conserva el historial)`}
+                      </span>
+                      {historialPasoActual.some((ev) => !ev.acierto) &&
+                        historialPasoActual[historialPasoActual.length - 1].acierto && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-semibold text-emerald-800">
+                              Fallo previo corregido.
+                            </span>
+                          </>
+                        )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700"
+                >
+                  <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-slate-500" />
+                  <div>
+                    <span className="font-semibold text-slate-900">Evaluación no disponible: </span>
+                    <span>
+                      el modo de evaluación «{pasoActual.evaluacion.modo}» aún no está habilitado
+                      en este reproductor.
+                    </span>
+                  </div>
                 </div>
               )}
             </div>

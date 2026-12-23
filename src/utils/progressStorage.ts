@@ -26,6 +26,7 @@ import {
   type SesionMapaCalor,
   type VistaPreviaImportacionProgreso,
 } from '../types/contract';
+import type { MetodoEvaluacion } from '../types/actividad';
 import {
   CLAVE_STORAGE_OPERACIONES_LEGADO,
   MATERIA_POR_DEFECTO_ID,
@@ -602,6 +603,9 @@ function clonarEvaluacion(ev: EvaluacionPaso): EvaluacionPaso {
     timestamp: ev.timestamp,
     rondaId: ev.rondaId,
     ...(ev.origen !== undefined ? { origen: ev.origen } : {}),
+    ...(ev.pasoId !== undefined ? { pasoId: ev.pasoId } : {}),
+    ...(ev.metodoEvaluacion !== undefined ? { metodoEvaluacion: ev.metodoEvaluacion } : {}),
+    ...(ev.evaluadorId !== undefined ? { evaluadorId: ev.evaluadorId } : {}),
   };
 }
 
@@ -1033,6 +1037,9 @@ export function registrarEvaluacionPaso(
     timestamp?: string;
     id?: string;
     modulo?: DescriptorModulo | string;
+    pasoId?: string;
+    metodoEvaluacion?: MetodoEvaluacion;
+    evaluadorId?: string;
   }
 ): { progreso: ProgresoLocalV3; evaluacion: EvaluacionPaso; estadoResolucion: EstadoResolucionEjercicio } {
   const resMod = resolverModuloParaProgreso(progreso, params.modulo);
@@ -1085,6 +1092,9 @@ export function registrarEvaluacionPaso(
     acierto: Boolean(params.acierto),
     timestamp: ahora,
     rondaId: rondaEncontrada.id,
+    ...(params.pasoId !== undefined ? { pasoId: params.pasoId } : {}),
+    ...(params.metodoEvaluacion !== undefined ? { metodoEvaluacion: params.metodoEvaluacion } : {}),
+    ...(params.evaluadorId !== undefined ? { evaluadorId: params.evaluadorId } : {}),
   };
 
   resolucionEncontrada.evaluaciones.push(evaluacion);
@@ -2142,6 +2152,20 @@ function validarEvaluacionPaso(
     val.origen !== 'shim_legado'
   ) {
     errores.push(`${ruta}.origen inválido.`);
+  }
+  if (val.pasoId !== undefined && !esStringNoVacio(val.pasoId)) {
+    errores.push(`${ruta}.pasoId inválido.`);
+  }
+  if (
+    val.metodoEvaluacion !== undefined &&
+    val.metodoEvaluacion !== 'autoevaluacion' &&
+    val.metodoEvaluacion !== 'determinista' &&
+    val.metodoEvaluacion !== 'rubrica'
+  ) {
+    errores.push(`${ruta}.metodoEvaluacion inválido.`);
+  }
+  if (val.evaluadorId !== undefined && !esStringNoVacio(val.evaluadorId)) {
+    errores.push(`${ruta}.evaluadorId inválido.`);
   }
 
   return val as unknown as EvaluacionPaso;
