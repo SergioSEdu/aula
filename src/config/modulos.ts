@@ -280,3 +280,85 @@ export function resolverClaveStorageModulo(
     claveStorage: resolucion.modulo.claveStorage,
   };
 }
+
+/**
+ * Devuelve los identificadores de curso declarados por un módulo.
+ */
+export function obtenerIdsCursosModulo(modulo: DescriptorModulo): string[] {
+  return modulo.cursos.map((c) => c.id);
+}
+
+/**
+ * Devuelve los identificadores de categoría declarados por un módulo.
+ */
+export function obtenerIdsCategoriasModulo(modulo: DescriptorModulo): string[] {
+  return modulo.categorias.map((c) => c.id);
+}
+
+/**
+ * Comprueba si un identificador de curso pertenece exactamente al descriptor del módulo.
+ */
+export function esCursoPermitidoEnModulo(modulo: DescriptorModulo, curso: unknown): curso is string {
+  return typeof curso === 'string' && modulo.cursos.some((c) => c.id === curso);
+}
+
+/**
+ * Comprueba si un identificador de categoría pertenece exactamente al descriptor del módulo.
+ */
+export function esCategoriaPermitidaEnModulo(
+  modulo: DescriptorModulo,
+  categoria: unknown
+): categoria is string {
+  return typeof categoria === 'string' && modulo.categorias.some((c) => c.id === categoria);
+}
+
+export function obtenerCursoMetaModulo(
+  modulo: DescriptorModulo,
+  cursoId: string
+): DescriptorCursoModulo | null {
+  return modulo.cursos.find((c) => c.id === cursoId) ?? null;
+}
+
+export function obtenerCategoriaMetaModulo(
+  modulo: DescriptorModulo,
+  categoriaId: string
+): DescriptorCategoriaModulo | null {
+  return modulo.categorias.find((c) => c.id === categoriaId) ?? null;
+}
+
+export function obtenerEtiquetaPasoModulo(
+  modulo: DescriptorModulo,
+  etiquetaId: string
+): DescriptorEtiquetaPasoModulo | null {
+  return modulo.etiquetasPaso.find((e) => e.id === etiquetaId) ?? null;
+}
+
+/**
+ * Resuelve el descriptor aplicable a un objeto de progreso:
+ * - Si el llamador pasa `modulo`, se valida estrictamente ese descriptor.
+ * - Si no se pasa `modulo` y el objeto declara `moduloId`, se busca en el registro
+ *   (rechazando explícitamente IDs desconocidos en lugar de caer al módulo histórico).
+ * - Si no se pasa `modulo` ni existe `moduloId`, solo se admite compatibilidad histórica
+ *   cuando `materia === 'matematicas'`.
+ */
+export function resolverModuloParaProgreso(
+  progreso: { moduloId?: unknown; materia?: unknown },
+  modulo?: DescriptorModulo | string
+): ResultadoResolucionModulo {
+  if (modulo !== undefined) {
+    return resolverModulo(modulo);
+  }
+  if (progreso.moduloId !== undefined) {
+    if (typeof progreso.moduloId !== 'string' || progreso.moduloId.trim().length === 0) {
+      return { ok: false, error: 'El progreso contiene un moduloId inválido.' };
+    }
+    return resolverModulo(progreso.moduloId);
+  }
+  if (progreso.materia === MATERIA_POR_DEFECTO_ID) {
+    return { ok: true, modulo: MODULO_OPERACIONES_COMBINADAS };
+  }
+  return {
+    ok: false,
+    error: `El progreso de materia "${String(progreso.materia ?? 'sin especificar')}" no declara moduloId y no coincide con el módulo histórico.`,
+  };
+}

@@ -327,6 +327,12 @@ export type MatrizProgreso = Record<
   Record<CursoESO, { aciertos: number; fallos: number }>
 >;
 
+/** Forma genérica de matriz parametrizada por los catálogos de un `DescriptorModulo`. */
+export type MatrizProgresoGenerica = Record<
+  string,
+  Record<string, { aciertos: number; fallos: number }>
+>;
+
 export type OrigenEvaluacionHistorica = 'migracion_v2' | 'shim_legado';
 
 export interface EvaluacionPaso {

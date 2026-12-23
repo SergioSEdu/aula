@@ -9,9 +9,14 @@ import {
   Plus,
 } from 'lucide-react';
 import {
-  CATEGORIAS_ERROR,
-  type MetricasRonda,
-  type ProgresoLocalV3,
+  MODULO_OPERACIONES_COMBINADAS,
+  obtenerCategoriaMetaModulo,
+  type DescriptorModulo,
+} from '../config/modulos';
+import type {
+  MetricasCategoriaRonda,
+  MetricasRonda,
+  ProgresoLocalV3,
 } from '../types/contract';
 import { calcularMetricasRonda, compararRondas } from '../utils/progressStorage';
 
@@ -19,6 +24,7 @@ interface RoundsPanelProps {
   progreso: ProgresoLocalV3;
   onCrearRonda: (nombre: string) => void;
   onSeleccionarRonda: (rondaId: string) => void;
+  modulo?: DescriptorModulo;
 }
 
 function formatearFecha(iso: string): string {
@@ -51,7 +57,9 @@ export function RoundsPanel({
   progreso,
   onCrearRonda,
   onSeleccionarRonda,
+  modulo,
 }: RoundsPanelProps) {
+  const moduloActivo = modulo ?? MODULO_OPERACIONES_COMBINADAS;
   // Cerrado inicialmente para dar protagonismo al mapa de calor.
   const [abierto, setAbierto] = useState(false);
   const [nombreNueva, setNombreNueva] = useState('');
@@ -67,11 +75,11 @@ export function RoundsPanel({
   const metricasPorRonda = useMemo(() => {
     const lista: MetricasRonda[] = [];
     for (const r of progreso.rondas) {
-      const m = calcularMetricasRonda(progreso, r.id);
+      const m = calcularMetricasRonda(progreso, r.id, { modulo: moduloActivo });
       if (m) lista.push(m);
     }
     return lista;
-  }, [progreso]);
+  }, [progreso, moduloActivo]);
 
   const esUnicaRonda = progreso.rondas.length <= 1;
   const unicaRonda = esUnicaRonda ? metricasPorRonda[0] ?? null : null;
@@ -94,8 +102,8 @@ export function RoundsPanel({
 
   const comparacion = useMemo(() => {
     if (esUnicaRonda || !safeAId || !safeBId) return null;
-    return compararRondas(progreso, safeAId, safeBId);
-  }, [progreso, esUnicaRonda, safeAId, safeBId]);
+    return compararRondas(progreso, safeAId, safeBId, { modulo: moduloActivo });
+  }, [progreso, esUnicaRonda, safeAId, safeBId, moduloActivo]);
 
   const handleCrear = (e: FormEvent) => {
     e.preventDefault();
@@ -441,13 +449,17 @@ export function RoundsPanel({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 tabular-nums">
-                      {CATEGORIAS_ERROR.map((cat) => {
-                        const m = unicaRonda.por_categoria_actual[cat.id];
+                      {moduloActivo.categorias.map((cat) => {
+                        const porCatActual = unicaRonda.por_categoria_actual as unknown as Record<
+                          string,
+                          MetricasCategoriaRonda
+                        >;
+                        const m = porCatActual[cat.id];
                         return (
                           <tr key={cat.id}>
                             <td className="py-2 px-3 font-medium text-slate-800">{cat.label}</td>
                             <td className="py-2 px-3 text-right text-slate-700">
-                              {m.total_evaluaciones === 0
+                              {!m || m.total_evaluaciones === 0
                                 ? '—'
                                 : `${m.aciertos}/${m.total_evaluaciones} (${m.porcentaje_acierto} %)`}
                             </td>
@@ -475,14 +487,22 @@ export function RoundsPanel({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 tabular-nums">
-                      {CATEGORIAS_ERROR.map((cat) => {
-                        const m = unicaRonda.por_categoria_historial[cat.id];
-                        const corr = unicaRonda.correcciones_por_categoria[cat.id] ?? 0;
+                      {moduloActivo.categorias.map((cat) => {
+                        const porCatHist = unicaRonda.por_categoria_historial as unknown as Record<
+                          string,
+                          MetricasCategoriaRonda
+                        >;
+                        const corrPorCat = unicaRonda.correcciones_por_categoria as unknown as Record<
+                          string,
+                          number
+                        >;
+                        const m = porCatHist[cat.id];
+                        const corr = corrPorCat[cat.id] ?? 0;
                         return (
                           <tr key={cat.id}>
                             <td className="py-2 px-3 font-medium text-slate-800">{cat.label}</td>
                             <td className="py-2 px-3 text-right text-slate-700">
-                              {m.total_evaluaciones === 0
+                              {!m || m.total_evaluaciones === 0
                                 ? '—'
                                 : `${m.aciertos}✓ / ${m.fallos}✗ (${m.porcentaje_acierto} %)`}
                             </td>
@@ -833,7 +853,7 @@ export function RoundsPanel({
                     <tbody className="divide-y divide-slate-100 tabular-nums">
                       {comparacion.por_categoria_actual.map((fila) => {
                         const label =
-                          CATEGORIAS_ERROR.find((c) => c.id === fila.categoria)?.label ??
+                          obtenerCategoriaMetaModulo(moduloActivo, fila.categoria)?.label ??
                           fila.categoria;
                         return (
                           <tr key={fila.categoria}>
@@ -884,7 +904,7 @@ export function RoundsPanel({
                     <tbody className="divide-y divide-slate-100 tabular-nums">
                       {comparacion.por_categoria_historial.map((fila) => {
                         const label =
-                          CATEGORIAS_ERROR.find((c) => c.id === fila.categoria)?.label ??
+                          obtenerCategoriaMetaModulo(moduloActivo, fila.categoria)?.label ??
                           fila.categoria;
                         return (
                           <tr key={fila.categoria}>

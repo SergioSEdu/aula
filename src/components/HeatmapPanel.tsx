@@ -2,16 +2,21 @@ import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { AlertTriangle, ArrowRight, Check, Clock, Download, RotateCcw, Upload, X } from 'lucide-react';
 import { obtenerBancoCompleto, obtenerBancoPorCurso } from '../data/bankGenerator';
 import {
-  CATEGORIAS_ERROR,
-  CURSOS_META,
-  type CategoriaErrorId,
-  type CursoESO,
-  type DetalleCeldaMapaCalor,
-  type DiagnosticoEjercicioCelda,
-  type EjercicioCombinado,
-  type ProgresoLocalV3,
-  type ResumenCeldaMapaCalor,
-  type SesionMapaCalor,
+  MODULO_OPERACIONES_COMBINADAS,
+  obtenerCategoriaMetaModulo,
+  obtenerCursoMetaModulo,
+  type DescriptorModulo,
+} from '../config/modulos';
+import type {
+  CategoriaErrorId,
+  CursoESO,
+  DetalleCeldaMapaCalor,
+  DiagnosticoEjercicioCelda,
+  EjercicioCombinado,
+  MatrizProgresoGenerica,
+  ProgresoLocalV3,
+  ResumenCeldaMapaCalor,
+  SesionMapaCalor,
 } from '../types/contract';
 import {
   calcularRecomendacion,
@@ -56,6 +61,7 @@ interface HeatmapPanelProps {
   celdaSeleccionada?: SeleccionCeldaMapaCalor | null;
   onCambiarCeldaSeleccionada?: (seleccion: SeleccionCeldaMapaCalor | null) => void;
   onAbrirEjercicio?: (ejercicioId: string, curso: CursoESO) => void;
+  modulo?: DescriptorModulo;
 }
 
 function intensidadCelda(aciertos: number, fallos: number): string {
@@ -209,9 +215,13 @@ export function HeatmapPanel({
   celdaSeleccionada,
   onCambiarCeldaSeleccionada,
   onAbrirEjercicio,
+  modulo,
 }: HeatmapPanelProps) {
+  const moduloActivo = modulo ?? MODULO_OPERACIONES_COMBINADAS;
   const [confirmandoReset, setConfirmandoReset] = useState(false);
-  const [seleccionInterna, setSeleccionInterna] = useState<SeleccionCeldaMapaCalor | null>(null);
+  const [seleccionInterna, setSeleccionInterna] = useState<{ curso: string; categoria: string } | null>(
+    null
+  );
   const [estadoImportacion, setEstadoImportacion] = useState<EstadoPanelImportacion>({
     fase: 'inactivo',
   });
@@ -221,17 +231,19 @@ export function HeatmapPanel({
   const inputArchivoRef = useRef<HTMLInputElement | null>(null);
 
   const esControlada = onCambiarCeldaSeleccionada !== undefined;
-  const seleccionActual = esControlada ? (celdaSeleccionada ?? null) : seleccionInterna;
+  const seleccionActual: { curso: string; categoria: string } | null = esControlada
+    ? (celdaSeleccionada ?? null)
+    : seleccionInterna;
 
-  const establecerSeleccion = (siguiente: SeleccionCeldaMapaCalor | null) => {
+  const establecerSeleccion = (siguiente: { curso: string; categoria: string } | null) => {
     if (onCambiarCeldaSeleccionada) {
-      onCambiarCeldaSeleccionada(siguiente);
+      onCambiarCeldaSeleccionada(siguiente as SeleccionCeldaMapaCalor | null);
     } else {
       setSeleccionInterna(siguiente);
     }
   };
 
-  const toggleCelda = (curso: CursoESO, categoria: CategoriaErrorId) => {
+  const toggleCelda = (curso: string, categoria: string) => {
     if (
       seleccionActual &&
       seleccionActual.curso === curso &&
@@ -252,21 +264,26 @@ export function HeatmapPanel({
   const matrizDiagnostico = useMemo(
     () =>
       progresoV3 && rondaActiva
-        ? calcularMatrizDiagnosticoRonda(progresoV3, rondaActiva.id)
+        ? calcularMatrizDiagnosticoRonda(progresoV3, rondaActiva.id, { modulo: moduloActivo })
         : null,
-    [progresoV3, rondaActiva]
+    [progresoV3, rondaActiva, moduloActivo]
   );
 
   const metricasActiva = useMemo(
-    () => (progresoV3 && rondaActiva ? calcularMetricasRonda(progresoV3, rondaActiva.id) : null),
-    [progresoV3, rondaActiva]
+    () =>
+      progresoV3 && rondaActiva
+        ? calcularMetricasRonda(progresoV3, rondaActiva.id, { modulo: moduloActivo })
+        : null,
+    [progresoV3, rondaActiva, moduloActivo]
   );
 
   // Estado actual de los pasos en la ronda activa (última evaluación válida por paso).
   const actualRonda = useMemo(
     () =>
-      progresoV3 && rondaActiva ? calcularMatrizActualRonda(progresoV3, rondaActiva.id) : null,
-    [progresoV3, rondaActiva]
+      progresoV3 && rondaActiva
+        ? calcularMatrizActualRonda(progresoV3, rondaActiva.id, { modulo: moduloActivo })
+        : null,
+    [progresoV3, rondaActiva, moduloActivo]
   );
 
   const sesionActual = useMemo<SesionMapaCalor>(() => {
@@ -286,8 +303,9 @@ export function HeatmapPanel({
       calcularRecomendacion(sesionActual, {
         modoActual: Boolean(actualRonda),
         nombreRonda: rondaActiva?.nombre,
+        modulo: moduloActivo,
       }),
-    [sesionActual, actualRonda, rondaActiva]
+    [sesionActual, actualRonda, rondaActiva, moduloActivo]
   );
   const porcentajeGlobal = actualRonda
     ? actualRonda.porcentaje
@@ -302,30 +320,40 @@ export function HeatmapPanel({
     ? actualRonda.total_fallos
     : sesion.total_respuestas - sesion.total_aciertos;
 
-  // Índice rápido de solo lectura del banco de ejercicios para identificar cada ficha en el detalle.
+  // Índice rápido de solo lectura del banco de ejercicios (exclusivo del módulo histórico).
   const indiceEjercicios = useMemo(() => {
     const mapa = new Map<string, EjercicioCombinado>();
-    if (!seleccionActual) return mapa;
-    const lista = obtenerBancoPorCurso(seleccionActual.curso);
+    if (!moduloActivo.esModuloHistoricoPorDefecto || !seleccionActual) return mapa;
+    const lista = obtenerBancoPorCurso(seleccionActual.curso as CursoESO);
     for (const ej of lista) {
       mapa.set(ej.id, ej);
     }
     return mapa;
-  }, [seleccionActual]);
+  }, [moduloActivo.esModuloHistoricoPorDefecto, seleccionActual]);
+
+  const matrizDiagnosticoGenerica = matrizDiagnostico as unknown as Record<
+    string,
+    Record<string, ResumenCeldaMapaCalor>
+  > | null;
 
   const detalleSeleccionado: DetalleCeldaMapaCalor | null =
-    seleccionActual && matrizDiagnostico
-      ? matrizDiagnostico[seleccionActual.categoria][seleccionActual.curso].detalle
+    seleccionActual && matrizDiagnosticoGenerica
+      ? matrizDiagnosticoGenerica[seleccionActual.categoria]?.[seleccionActual.curso]?.detalle ??
+        null
       : null;
 
   const cursoSeleccionadoMeta = seleccionActual
-    ? CURSOS_META.find((c) => c.id === seleccionActual.curso) ?? null
+    ? obtenerCursoMetaModulo(moduloActivo, seleccionActual.curso)
     : null;
   const categoriaSeleccionadaMeta = seleccionActual
-    ? CATEGORIAS_ERROR.find((c) => c.id === seleccionActual.categoria) ?? null
+    ? obtenerCategoriaMetaModulo(moduloActivo, seleccionActual.categoria)
     : null;
 
-  const idsBanco = useMemo(() => obtenerBancoCompleto().map((ej) => ej.id), []);
+  const idsBanco = useMemo(
+    () =>
+      moduloActivo.esModuloHistoricoPorDefecto ? obtenerBancoCompleto().map((ej) => ej.id) : [],
+    [moduloActivo.esModuloHistoricoPorDefecto]
+  );
   const hayProgresoActual = useMemo(
     () => (progresoV3 ? tieneDatosProgreso(progresoV3) : false),
     [progresoV3]
@@ -339,7 +367,10 @@ export function HeatmapPanel({
   const exportarProgresoActual = () => {
     setErrorExportacion(null);
     if (progresoV3) {
-      const payload = exportarProgresoJSON(progresoV3, { idsBanco });
+      const payload = exportarProgresoJSON(progresoV3, {
+        idsBanco: moduloActivo.esModuloHistoricoPorDefecto ? idsBanco : undefined,
+        modulo: moduloActivo,
+      });
       const res = intentarDescargarJSON('aula-progreso-local.json', payload);
       if (!res.ok) {
         setErrorExportacion(res.error ?? 'No se pudo generar la descarga del progreso.');
@@ -389,8 +420,9 @@ export function HeatmapPanel({
     }
 
     const analisis = analizarArchivoImportacionProgreso(contenido, progresoV3, {
-      idsBancoActual: idsBanco,
+      idsBancoActual: moduloActivo.esModuloHistoricoPorDefecto ? idsBanco : undefined,
       nombreArchivo: file.name,
+      modulo: moduloActivo,
     });
 
     if (!analisis.ok || !analisis.vistaPrevia) {
@@ -420,7 +452,10 @@ export function HeatmapPanel({
     if (!progresoV3) return;
     let payload: unknown;
     try {
-      payload = exportarProgresoJSON(progresoV3, { idsBanco });
+      payload = exportarProgresoJSON(progresoV3, {
+        idsBanco: moduloActivo.esModuloHistoricoPorDefecto ? idsBanco : undefined,
+        modulo: moduloActivo,
+      });
     } catch (err) {
       setEstadoImportacion((prev) => ({
         ...prev,
@@ -468,8 +503,9 @@ export function HeatmapPanel({
     const resultado = importarProgresoJSON(estadoImportacion.contenidoJSON, progresoV3, {
       modo: 'sustituir',
       autorizado: true,
-      idsBancoActual: idsBanco,
+      idsBancoActual: moduloActivo.esModuloHistoricoPorDefecto ? idsBanco : undefined,
       persistir: true,
+      modulo: moduloActivo,
     });
 
     if (!resultado.ok || !resultado.progreso) {
@@ -498,8 +534,8 @@ export function HeatmapPanel({
   };
 
   const renderContenidoCelda = (
-    catId: CategoriaErrorId,
-    cursoId: CursoESO,
+    catId: string,
+    cursoId: string,
     resumen: ResumenCeldaMapaCalor | null
   ) => {
     if (resumen) {
@@ -589,7 +625,8 @@ export function HeatmapPanel({
     }
 
     // Modo compatible sin progresoV3.
-    const cell = sesion.matriz[catId][cursoId];
+    const matrizGenerica = sesion.matriz as unknown as MatrizProgresoGenerica;
+    const cell = matrizGenerica[catId]?.[cursoId] ?? { aciertos: 0, fallos: 0 };
     const total = cell.aciertos + cell.fallos;
     const pct = total > 0 ? Math.round((cell.aciertos / total) * 100) : null;
     return {
@@ -753,7 +790,7 @@ export function HeatmapPanel({
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                 <th className="py-3 px-4 min-w-[200px]">Tipo de error</th>
-                {CURSOS_META.map((c) => (
+                {moduloActivo.cursos.map((c) => (
                   <th key={c.id} className="py-3 px-3 text-center whitespace-nowrap">
                     {c.corto}
                   </th>
@@ -761,14 +798,16 @@ export function HeatmapPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {CATEGORIAS_ERROR.map((cat) => (
+              {moduloActivo.categorias.map((cat) => (
                 <tr key={cat.id}>
                   <td className="py-3 px-4">
                     <div className="font-medium text-slate-900">{cat.label}</div>
                     <div className="text-xs text-slate-500 mt-0.5">{cat.descripcion}</div>
                   </td>
-                  {CURSOS_META.map((curso) => {
-                    const resumen = matrizDiagnostico ? matrizDiagnostico[cat.id][curso.id] : null;
+                  {moduloActivo.cursos.map((curso) => {
+                    const resumen = matrizDiagnosticoGenerica
+                      ? matrizDiagnosticoGenerica[cat.id]?.[curso.id] ?? null
+                      : null;
                     const celda = renderContenidoCelda(cat.id, curso.id, resumen);
                     const seleccionada =
                       seleccionActual !== null &&
@@ -881,7 +920,7 @@ export function HeatmapPanel({
                 </p>
                 <button
                   type="button"
-                  onClick={() => onIrACurso(seleccionActual.curso)}
+                  onClick={() => onIrACurso(seleccionActual.curso as CursoESO)}
                   className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 underline underline-offset-4 hover:text-slate-600 cursor-pointer"
                 >
                   Ir a practicar {cursoSeleccionadoMeta.nombre}
@@ -1115,7 +1154,7 @@ export function HeatmapPanel({
           </div>
           <button
             type="button"
-            onClick={() => onIrACurso(recomendacion.curso)}
+            onClick={() => onIrACurso(recomendacion.curso as CursoESO)}
             className="mt-2.5 self-start text-xs font-semibold text-slate-900 underline underline-offset-4 hover:text-slate-600 cursor-pointer"
           >
             Practicar {recomendacion.cursoNombre}
@@ -1129,6 +1168,7 @@ export function HeatmapPanel({
           progreso={progresoV3}
           onCrearRonda={onCrearRonda}
           onSeleccionarRonda={onSeleccionarRonda}
+          modulo={moduloActivo}
         />
       )}
     </section>

@@ -1,6 +1,4 @@
 import {
-  CATEGORIAS_ERROR,
-  CURSOS_IDS,
   type CategoriaErrorId,
   type CursoESO,
   type ComparacionRondas,
@@ -12,6 +10,7 @@ import {
   type ExportacionProgresoJSON,
   type LegadoV2Agregado,
   type MatrizProgreso,
+  type MatrizProgresoGenerica,
   type MetricasCategoriaRonda,
   type MetricasRonda,
   type ProgresoLocalV3,
@@ -31,8 +30,11 @@ import {
   CLAVE_STORAGE_OPERACIONES_LEGADO,
   MATERIA_POR_DEFECTO_ID,
   MODULO_OPERACIONES_COMBINADAS,
+  esCategoriaPermitidaEnModulo,
+  esCursoPermitidoEnModulo,
   resolverClaveStorageModulo,
   resolverModulo,
+  resolverModuloParaProgreso,
   type DescriptorModulo,
 } from '../config/modulos';
 
@@ -43,9 +45,6 @@ export const MATERIA_POR_DEFECTO = MATERIA_POR_DEFECTO_ID;
 export const RONDA_INICIAL_ID = 'ronda-inicial';
 export const RONDA_INICIAL_NOMBRE = 'Ronda inicial';
 export const PRIVACIDAD_PROGRESO = 'anonimo_local_sin_datos_personales' as const;
-
-const CATEGORIAS_SET = new Set<CategoriaErrorId>(CATEGORIAS_ERROR.map((c) => c.id));
-const CURSOS_SET = new Set<CursoESO>(CURSOS_IDS);
 
 export interface StorageAdapter {
   getItem(key: string): string | null;
@@ -84,29 +83,42 @@ export function obtenerStorageNavegador(): StorageAdapter | null {
   return null;
 }
 
-export function crearMatrizVacia(): MatrizProgreso {
-  const matriz = {} as MatrizProgreso;
-  for (const cat of CATEGORIAS_ERROR) {
-    matriz[cat.id] = {
-      primaria6: { aciertos: 0, fallos: 0 },
-      '1eso': { aciertos: 0, fallos: 0 },
-      '2eso': { aciertos: 0, fallos: 0 },
-      '3eso': { aciertos: 0, fallos: 0 },
-      '4eso_a': { aciertos: 0, fallos: 0 },
-      '4eso_b': { aciertos: 0, fallos: 0 },
-    };
+function resolverModuloObligatorio(modulo?: DescriptorModulo | string): DescriptorModulo {
+  const res = resolverModulo(modulo);
+  if (!res.ok) {
+    throw new Error(res.error);
   }
-  return matriz;
+  return res.modulo;
 }
 
-function clonarMatriz(matriz?: Partial<MatrizProgreso>): MatrizProgreso {
-  const base = crearMatrizVacia();
-  if (!matriz || typeof matriz !== 'object') return base;
-  for (const cat of CATEGORIAS_ERROR) {
+/**
+ * Crea una matriz vacía inicializada exclusivamente con las categorías y cursos
+ * declarados por el descriptor del módulo (por defecto `MODULO_OPERACIONES_COMBINADAS`).
+ */
+export function crearMatrizVacia(modulo?: DescriptorModulo | string): MatrizProgreso {
+  const moduloDestino = resolverModuloObligatorio(modulo);
+  const matriz: MatrizProgresoGenerica = {};
+  for (const cat of moduloDestino.categorias) {
+    const fila: Record<string, { aciertos: number; fallos: number }> = {};
+    for (const curso of moduloDestino.cursos) {
+      fila[curso.id] = { aciertos: 0, fallos: 0 };
+    }
+    matriz[cat.id] = fila;
+  }
+  return matriz as unknown as MatrizProgreso;
+}
+
+function clonarMatriz(
+  matriz?: Partial<MatrizProgresoGenerica>,
+  modulo: DescriptorModulo = MODULO_OPERACIONES_COMBINADAS
+): MatrizProgreso {
+  const base = crearMatrizVacia(modulo) as unknown as MatrizProgresoGenerica;
+  if (!matriz || typeof matriz !== 'object') return base as unknown as MatrizProgreso;
+  for (const cat of modulo.categorias) {
     const fila = matriz[cat.id];
     if (!fila || typeof fila !== 'object') continue;
-    for (const curso of CURSOS_IDS) {
-      const celda = fila[curso];
+    for (const curso of modulo.cursos) {
+      const celda = fila[curso.id];
       if (
         celda &&
         typeof celda === 'object' &&
@@ -115,22 +127,28 @@ function clonarMatriz(matriz?: Partial<MatrizProgreso>): MatrizProgreso {
         typeof celda.fallos === 'number' &&
         Number.isFinite(celda.fallos)
       ) {
-        base[cat.id][curso] = {
+        base[cat.id][curso.id] = {
           aciertos: Math.max(0, Math.trunc(celda.aciertos)),
           fallos: Math.max(0, Math.trunc(celda.fallos)),
         };
       }
     }
   }
-  return base;
+  return base as unknown as MatrizProgreso;
 }
 
-function sumarMatriz(matriz: MatrizProgreso): { respuestas: number; aciertos: number } {
+function sumarMatriz(
+  matriz: MatrizProgresoGenerica,
+  modulo: DescriptorModulo = MODULO_OPERACIONES_COMBINADAS
+): { respuestas: number; aciertos: number } {
   let respuestas = 0;
   let aciertos = 0;
-  for (const cat of CATEGORIAS_ERROR) {
-    for (const curso of CURSOS_IDS) {
-      const c = matriz[cat.id][curso];
+  for (const cat of modulo.categorias) {
+    const fila = matriz[cat.id];
+    if (!fila) continue;
+    for (const curso of modulo.cursos) {
+      const c = fila[curso.id];
+      if (!c) continue;
       aciertos += c.aciertos;
       respuestas += c.aciertos + c.fallos;
     }
@@ -152,12 +170,18 @@ function esFechaISOValida(val: unknown): val is string {
   return Number.isFinite(ms);
 }
 
-function esCategoriaValida(val: unknown): val is CategoriaErrorId {
-  return typeof val === 'string' && CATEGORIAS_SET.has(val as CategoriaErrorId);
+export function esCategoriaValida(
+  val: unknown,
+  modulo: DescriptorModulo = MODULO_OPERACIONES_COMBINADAS
+): val is CategoriaErrorId {
+  return esCategoriaPermitidaEnModulo(modulo, val);
 }
 
-function esCursoValido(val: unknown): val is CursoESO {
-  return typeof val === 'string' && CURSOS_SET.has(val as CursoESO);
+export function esCursoValido(
+  val: unknown,
+  modulo: DescriptorModulo = MODULO_OPERACIONES_COMBINADAS
+): val is CursoESO {
+  return esCursoPermitidoEnModulo(modulo, val);
 }
 
 function esEnteroNoNegativo(val: unknown): val is number {
@@ -458,8 +482,14 @@ export function migrarV2AV3(
     ? entrada.actualizado_en
     : ahora;
 
-  const matrizV2 = clonarMatriz(entrada.matriz as Partial<MatrizProgreso>);
-  const sumasMatriz = sumarMatriz(matrizV2);
+  const matrizV2 = clonarMatriz(
+    entrada.matriz as Partial<MatrizProgresoGenerica>,
+    moduloDestino
+  );
+  const sumasMatriz = sumarMatriz(
+    matrizV2 as unknown as MatrizProgresoGenerica,
+    moduloDestino
+  );
 
   const totalRespuestas =
     typeof entrada.total_respuestas === 'number' &&
@@ -606,7 +636,10 @@ function clonarRonda(ronda: RondaAprendizaje): RondaAprendizaje {
             migrado_en: ronda.legado_v2_agregado.migrado_en,
             total_respuestas: ronda.legado_v2_agregado.total_respuestas,
             total_aciertos: ronda.legado_v2_agregado.total_aciertos,
-            matriz: clonarMatriz(ronda.legado_v2_agregado.matriz),
+            matriz: clonarMatriz(
+              ronda.legado_v2_agregado.matriz as unknown as Partial<MatrizProgresoGenerica>,
+              MODULO_OPERACIONES_COMBINADAS
+            ),
             registros_migrados_con_detalle:
               ronda.legado_v2_agregado.registros_migrados_con_detalle,
             total_respuestas_sin_detalle: ronda.legado_v2_agregado.total_respuestas_sin_detalle,
@@ -880,6 +913,7 @@ export function agregarRonda(
   const nueva = crearRonda(nombre, {
     id: opciones?.id,
     materia: copia.materia,
+    ...(copia.moduloId !== undefined ? { moduloId: copia.moduloId } : {}),
     creada_en: ahora,
   });
   copia.rondas.push(nueva);
@@ -894,13 +928,30 @@ export function iniciarResolucion(
   progreso: ProgresoLocalV3,
   params: {
     ejercicioId: string;
-    curso: CursoESO;
+    curso: CursoESO | (string & {});
     pasosEsperados: number;
     rondaId?: string;
     id?: string;
     iniciada_en?: string;
+    modulo?: DescriptorModulo | string;
   }
 ): { progreso: ProgresoLocalV3; resolucion: ResolucionEjercicio } {
+  const resMod = resolverModuloParaProgreso(progreso, params.modulo);
+  if (!resMod.ok) {
+    throw new Error(resMod.error);
+  }
+  const moduloDestino = resMod.modulo;
+
+  const pertenencia = validarPertenenciaModulo(progreso, moduloDestino);
+  if (!pertenencia.ok) {
+    throw new Error(pertenencia.errores[0]);
+  }
+  if (!esCursoPermitidoEnModulo(moduloDestino, params.curso)) {
+    throw new Error(
+      `El curso "${String(params.curso)}" no está permitido en el módulo "${moduloDestino.id}".`
+    );
+  }
+
   const copia = clonarProgresoV3(progreso);
   const rondaId = params.rondaId ?? copia.ronda_activa_id;
   let ronda = copia.rondas.find((r) => r.id === rondaId);
@@ -908,6 +959,7 @@ export function iniciarResolucion(
     ronda = crearRonda(RONDA_INICIAL_NOMBRE, {
       id: rondaId,
       materia: copia.materia,
+      ...(copia.moduloId !== undefined ? { moduloId: copia.moduloId } : {}),
       creada_en: params.iniciada_en,
     });
     copia.rondas.push(ronda);
@@ -916,7 +968,7 @@ export function iniciarResolucion(
   const resolucion: ResolucionEjercicio = {
     id: params.id ?? generarId('res'),
     ejercicioId: params.ejercicioId,
-    curso: params.curso,
+    curso: params.curso as CursoESO,
     rondaId: ronda.id,
     iniciada_en: ahora,
     pasos_esperados: Math.max(1, Math.trunc(params.pasosEsperados)),
@@ -976,12 +1028,29 @@ export function registrarEvaluacionPaso(
   params: {
     resolucionId: string;
     pasoOrden: number;
-    categoria: CategoriaErrorId;
+    categoria: CategoriaErrorId | (string & {});
     acierto: boolean;
     timestamp?: string;
     id?: string;
+    modulo?: DescriptorModulo | string;
   }
 ): { progreso: ProgresoLocalV3; evaluacion: EvaluacionPaso; estadoResolucion: EstadoResolucionEjercicio } {
+  const resMod = resolverModuloParaProgreso(progreso, params.modulo);
+  if (!resMod.ok) {
+    throw new Error(resMod.error);
+  }
+  const moduloDestino = resMod.modulo;
+
+  const pertenencia = validarPertenenciaModulo(progreso, moduloDestino);
+  if (!pertenencia.ok) {
+    throw new Error(pertenencia.errores[0]);
+  }
+  if (!esCategoriaPermitidaEnModulo(moduloDestino, params.categoria)) {
+    throw new Error(
+      `La categoría "${String(params.categoria)}" no está permitida en el módulo "${moduloDestino.id}".`
+    );
+  }
+
   const copia = clonarProgresoV3(progreso);
   let rondaEncontrada: RondaAprendizaje | undefined;
   let resolucionEncontrada: ResolucionEjercicio | undefined;
@@ -999,6 +1068,12 @@ export function registrarEvaluacionPaso(
     throw new Error(`Resolución no encontrada: ${params.resolucionId}`);
   }
 
+  if (!esCursoPermitidoEnModulo(moduloDestino, resolucionEncontrada.curso)) {
+    throw new Error(
+      `El curso "${String(resolucionEncontrada.curso)}" de la resolución no está permitido en el módulo "${moduloDestino.id}".`
+    );
+  }
+
   const ahora = params.timestamp ?? new Date().toISOString();
   const evaluacion: EvaluacionPaso = {
     id: params.id ?? generarId('ev'),
@@ -1006,7 +1081,7 @@ export function registrarEvaluacionPaso(
     ejercicioId: resolucionEncontrada.ejercicioId,
     curso: resolucionEncontrada.curso,
     pasoOrden: Math.max(1, Math.trunc(params.pasoOrden)),
-    categoria: params.categoria,
+    categoria: params.categoria as CategoriaErrorId,
     acierto: Boolean(params.acierto),
     timestamp: ahora,
     rondaId: rondaEncontrada.id,
@@ -1144,13 +1219,24 @@ export function calcularEstadoEjercicio(
  */
 export function calcularMatrizYTotales(
   progreso: ProgresoLocalV3,
-  opciones?: { rondaId?: string }
+  opciones?: { rondaId?: string; modulo?: DescriptorModulo | string }
 ): {
   matriz: MatrizProgreso;
   total_respuestas: number;
   total_aciertos: number;
 } {
-  const matriz = crearMatrizVacia();
+  const resMod = resolverModuloParaProgreso(progreso, opciones?.modulo);
+  if (!resMod.ok) {
+    throw new Error(resMod.error);
+  }
+  const moduloDestino = resMod.modulo;
+
+  const pertenencia = validarPertenenciaModulo(progreso, moduloDestino);
+  if (!pertenencia.ok) {
+    throw new Error(pertenencia.errores[0]);
+  }
+
+  const matriz = crearMatrizVacia(moduloDestino) as unknown as MatrizProgresoGenerica;
   let totalRespuestas = 0;
   let totalAciertos = 0;
 
@@ -1158,14 +1244,38 @@ export function calcularMatrizYTotales(
     ? progreso.rondas.filter((r) => r.id === opciones.rondaId)
     : progreso.rondas;
 
+  const acumularEvento = (ev: EvaluacionPaso) => {
+    if (!esCategoriaPermitidaEnModulo(moduloDestino, ev.categoria)) {
+      throw new Error(
+        `La categoría "${String(ev.categoria)}" no pertenece al módulo "${moduloDestino.id}".`
+      );
+    }
+    if (!esCursoPermitidoEnModulo(moduloDestino, ev.curso)) {
+      throw new Error(
+        `El curso "${String(ev.curso)}" no pertenece al módulo "${moduloDestino.id}".`
+      );
+    }
+    if (ev.acierto) {
+      matriz[ev.categoria][ev.curso].aciertos += 1;
+      totalAciertos += 1;
+    } else {
+      matriz[ev.categoria][ev.curso].fallos += 1;
+    }
+    totalRespuestas += 1;
+  };
+
   for (const ronda of rondas) {
-    if (ronda.legado_v2_agregado) {
+    if (ronda.legado_v2_agregado && moduloDestino.admiteLegadoV2) {
       // Base: la matriz heredada completa ya incluye los registros migrados de v2.0.0.
-      const matLeg = ronda.legado_v2_agregado.matriz;
-      for (const cat of CATEGORIAS_ERROR) {
-        for (const curso of CURSOS_IDS) {
-          matriz[cat.id][curso].aciertos += matLeg[cat.id][curso].aciertos;
-          matriz[cat.id][curso].fallos += matLeg[cat.id][curso].fallos;
+      const matLeg = ronda.legado_v2_agregado.matriz as unknown as MatrizProgresoGenerica;
+      for (const cat of moduloDestino.categorias) {
+        const filaLeg = matLeg[cat.id];
+        if (!filaLeg) continue;
+        for (const curso of moduloDestino.cursos) {
+          const celdaLeg = filaLeg[curso.id];
+          if (!celdaLeg) continue;
+          matriz[cat.id][curso.id].aciertos += celdaLeg.aciertos;
+          matriz[cat.id][curso.id].fallos += celdaLeg.fallos;
         }
       }
       totalRespuestas += ronda.legado_v2_agregado.total_respuestas;
@@ -1175,42 +1285,24 @@ export function calcularMatrizYTotales(
       // evitando duplicar los registros ya incluidos en legado_v2_agregado.
       for (const ev of ronda.evaluaciones_historicas) {
         if (esEvaluacionMigradaV2(ev)) continue;
-        if (ev.acierto) {
-          matriz[ev.categoria][ev.curso].aciertos += 1;
-          totalAciertos += 1;
-        } else {
-          matriz[ev.categoria][ev.curso].fallos += 1;
-        }
-        totalRespuestas += 1;
+        acumularEvento(ev);
       }
     } else {
       // Sin legado agregado, contabilizar evaluaciones_historicas directamente.
       for (const ev of ronda.evaluaciones_historicas) {
-        if (ev.acierto) {
-          matriz[ev.categoria][ev.curso].aciertos += 1;
-          totalAciertos += 1;
-        } else {
-          matriz[ev.categoria][ev.curso].fallos += 1;
-        }
-        totalRespuestas += 1;
+        acumularEvento(ev);
       }
     }
 
     for (const res of ronda.resoluciones) {
       for (const ev of res.evaluaciones) {
-        if (ev.acierto) {
-          matriz[ev.categoria][ev.curso].aciertos += 1;
-          totalAciertos += 1;
-        } else {
-          matriz[ev.categoria][ev.curso].fallos += 1;
-        }
-        totalRespuestas += 1;
+        acumularEvento(ev);
       }
     }
   }
 
   return {
-    matriz,
+    matriz: matriz as unknown as MatrizProgreso,
     total_respuestas: totalRespuestas,
     total_aciertos: totalAciertos,
   };
@@ -1218,12 +1310,20 @@ export function calcularMatrizYTotales(
 
 export function calcularResumenRonda(
   progreso: ProgresoLocalV3,
-  rondaId: string
+  rondaId: string,
+  opciones?: { modulo?: DescriptorModulo | string }
 ): ResumenRondaProgreso | null {
+  const resMod = resolverModuloParaProgreso(progreso, opciones?.modulo);
+  if (!resMod.ok) return null;
+  if (!validarPertenenciaModulo(progreso, resMod.modulo).ok) return null;
+
   const ronda = progreso.rondas.find((r) => r.id === rondaId);
   if (!ronda) return null;
 
-  const { total_respuestas, total_aciertos } = calcularMatrizYTotales(progreso, { rondaId });
+  const { total_respuestas, total_aciertos } = calcularMatrizYTotales(progreso, {
+    rondaId,
+    modulo: resMod.modulo,
+  });
   const resolucionesValidas = ronda.resoluciones.filter((res) => res.evaluaciones.length > 0);
   const idsEjercicios = new Set(resolucionesValidas.map((res) => res.ejercicioId));
 
@@ -1325,8 +1425,29 @@ export function obtenerHistorialPaso(
 export function registrarEvaluacionSinResolucion(
   progreso: ProgresoLocalV3,
   registro: Omit<RegistroAutoevaluacion, 'timestamp'>,
-  opciones?: { timestamp?: string; id?: string; rondaId?: string }
+  opciones?: { timestamp?: string; id?: string; rondaId?: string; modulo?: DescriptorModulo | string }
 ): { progreso: ProgresoLocalV3; evaluacion: EvaluacionPaso } {
+  const resMod = resolverModuloParaProgreso(progreso, opciones?.modulo);
+  if (!resMod.ok) {
+    throw new Error(resMod.error);
+  }
+  const moduloDestino = resMod.modulo;
+
+  const pertenencia = validarPertenenciaModulo(progreso, moduloDestino);
+  if (!pertenencia.ok) {
+    throw new Error(pertenencia.errores[0]);
+  }
+  if (!esCursoPermitidoEnModulo(moduloDestino, registro.curso)) {
+    throw new Error(
+      `El curso "${String(registro.curso)}" no está permitido en el módulo "${moduloDestino.id}".`
+    );
+  }
+  if (!esCategoriaPermitidaEnModulo(moduloDestino, registro.categoria)) {
+    throw new Error(
+      `La categoría "${String(registro.categoria)}" no está permitida en el módulo "${moduloDestino.id}".`
+    );
+  }
+
   const copia = clonarProgresoV3(progreso);
   const ronda = opciones?.rondaId
     ? copia.rondas.find((r) => r.id === opciones.rondaId) ?? obtenerRondaActiva(copia)
@@ -1406,11 +1527,13 @@ export function obtenerUltimaActividadLegado(ronda: RondaAprendizaje): string | 
   return maxIso;
 }
 
-function crearBucketsCategoria(): Record<CategoriaErrorId, MetricasCategoriaRonda> {
-  const map = {} as Record<CategoriaErrorId, MetricasCategoriaRonda>;
-  for (const cat of CATEGORIAS_ERROR) {
+function crearBucketsCategoria(
+  modulo: DescriptorModulo
+): Record<string, MetricasCategoriaRonda> {
+  const map: Record<string, MetricasCategoriaRonda> = {};
+  for (const cat of modulo.categorias) {
     map[cat.id] = {
-      categoria: cat.id,
+      categoria: cat.id as CategoriaErrorId,
       aciertos: 0,
       fallos: 0,
       total_evaluaciones: 0,
@@ -1421,9 +1544,10 @@ function crearBucketsCategoria(): Record<CategoriaErrorId, MetricasCategoriaRond
 }
 
 function finalizarPorcentajesCategoria(
-  map: Record<CategoriaErrorId, MetricasCategoriaRonda>
+  map: Record<string, MetricasCategoriaRonda>,
+  modulo: DescriptorModulo
 ): void {
-  for (const cat of CATEGORIAS_ERROR) {
+  for (const cat of modulo.categorias) {
     const b = map[cat.id];
     b.porcentaje_acierto =
       b.total_evaluaciones > 0 ? Math.round((b.aciertos / b.total_evaluaciones) * 100) : null;
@@ -1433,23 +1557,27 @@ function finalizarPorcentajesCategoria(
 /**
  * Calcula las métricas reales de una ronda exclusivamente a partir de sus resoluciones
  * con al menos una evaluación (las resoluciones vacías no computan como intentos iniciados).
- * Separa explícitamente:
- * - ejercicios únicos (última resolución no vacía por ejercicio),
- * - resoluciones/intentos individuales,
- * - rendimiento actual por categoría (último evento por paso en cada resolución),
- * - historial bruto por categoría (todos los eventos, incluidos fallos corregidos) y correcciones.
+ * Parametrizada por `DescriptorModulo`: devuelve `null` si el módulo es desconocido o si
+ * el progreso o la ronda no pertenecen al módulo solicitado.
  */
 export function calcularMetricasRonda(
   progreso: ProgresoLocalV3,
-  rondaId: string
+  rondaId: string,
+  opciones?: { modulo?: DescriptorModulo | string }
 ): MetricasRonda | null {
+  const resMod = resolverModuloParaProgreso(progreso, opciones?.modulo);
+  if (!resMod.ok) return null;
+  const moduloDestino = resMod.modulo;
+
+  if (!validarPertenenciaModulo(progreso, moduloDestino).ok) return null;
+
   const ronda = progreso.rondas.find((r) => r.id === rondaId);
   if (!ronda) return null;
 
-  const porCategoriaActual = crearBucketsCategoria();
-  const porCategoriaHistorial = crearBucketsCategoria();
-  const correccionesPorCategoria = {} as Record<CategoriaErrorId, number>;
-  for (const cat of CATEGORIAS_ERROR) {
+  const porCategoriaActual = crearBucketsCategoria(moduloDestino);
+  const porCategoriaHistorial = crearBucketsCategoria(moduloDestino);
+  const correccionesPorCategoria: Record<string, number> = {};
+  for (const cat of moduloDestino.categorias) {
     correccionesPorCategoria[cat.id] = 0;
   }
 
@@ -1470,6 +1598,11 @@ export function calcularMetricasRonda(
   const ultimaPorEjercicio = new Map<string, ResolucionEjercicio>();
 
   for (const res of resolucionesValidas) {
+    if (!esCursoPermitidoEnModulo(moduloDestino, res.curso)) {
+      throw new Error(
+        `El curso "${String(res.curso)}" de la resolución "${res.id}" no pertenece al módulo "${moduloDestino.id}".`
+      );
+    }
     ultimaPorEjercicio.set(res.ejercicioId, res);
 
     const estadoRes = calcularEstadoResolucion(res);
@@ -1483,6 +1616,16 @@ export function calcularMetricasRonda(
       (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)
     );
     for (const ev of ordenados) {
+      if (!esCategoriaPermitidaEnModulo(moduloDestino, ev.categoria)) {
+        throw new Error(
+          `La categoría "${String(ev.categoria)}" no pertenece al módulo "${moduloDestino.id}".`
+        );
+      }
+      if (!esCursoPermitidoEnModulo(moduloDestino, ev.curso)) {
+        throw new Error(
+          `El curso "${String(ev.curso)}" no pertenece al módulo "${moduloDestino.id}".`
+        );
+      }
       evaluacionesPasos += 1;
       const hist = porCategoriaHistorial[ev.categoria];
       hist.total_evaluaciones += 1;
@@ -1519,8 +1662,8 @@ export function calcularMetricasRonda(
     }
   }
 
-  finalizarPorcentajesCategoria(porCategoriaActual);
-  finalizarPorcentajesCategoria(porCategoriaHistorial);
+  finalizarPorcentajesCategoria(porCategoriaActual, moduloDestino);
+  finalizarPorcentajesCategoria(porCategoriaHistorial, moduloDestino);
 
   // 3. Métricas de ejercicios únicos (basadas en la última resolución no vacía de cada ejercicio).
   let ejCorrectos = 0;
@@ -1574,10 +1717,10 @@ export function calcularMetricasRonda(
     pasos_actuales_aciertos: pasosActualesAciertos,
     pasos_actuales_fallos: pasosActualesFallos,
     porcentaje_actual_pasos: pctActualPasos,
-    por_categoria: porCategoriaHistorial,
-    por_categoria_actual: porCategoriaActual,
-    por_categoria_historial: porCategoriaHistorial,
-    correcciones_por_categoria: correccionesPorCategoria,
+    por_categoria: porCategoriaHistorial as Record<CategoriaErrorId, MetricasCategoriaRonda>,
+    por_categoria_actual: porCategoriaActual as Record<CategoriaErrorId, MetricasCategoriaRonda>,
+    por_categoria_historial: porCategoriaHistorial as Record<CategoriaErrorId, MetricasCategoriaRonda>,
+    correcciones_por_categoria: correccionesPorCategoria as Record<CategoriaErrorId, number>,
     evaluaciones_historicas_count: historicasMigradasCount,
     shim_legado_count: shimLegadoCount,
     tiene_legado_agregado: Boolean(ronda.legado_v2_agregado),
@@ -1593,7 +1736,8 @@ export function calcularMetricasRonda(
  */
 export function calcularMatrizActualRonda(
   progreso: ProgresoLocalV3,
-  rondaId?: string
+  rondaId?: string,
+  opciones?: { modulo?: DescriptorModulo | string }
 ): {
   matriz: MatrizProgreso;
   total_pasos: number;
@@ -1601,12 +1745,29 @@ export function calcularMatrizActualRonda(
   total_fallos: number;
   porcentaje: number | null;
 } {
-  const matriz = crearMatrizVacia();
+  const resMod = resolverModuloParaProgreso(progreso, opciones?.modulo);
+  if (!resMod.ok) {
+    throw new Error(resMod.error);
+  }
+  const moduloDestino = resMod.modulo;
+
+  const pertenencia = validarPertenenciaModulo(progreso, moduloDestino);
+  if (!pertenencia.ok) {
+    throw new Error(pertenencia.errores[0]);
+  }
+
+  const matriz = crearMatrizVacia(moduloDestino) as unknown as MatrizProgresoGenerica;
   const ronda = rondaId
     ? progreso.rondas.find((r) => r.id === rondaId)
     : obtenerRondaActiva(progreso);
   if (!ronda) {
-    return { matriz, total_pasos: 0, total_aciertos: 0, total_fallos: 0, porcentaje: null };
+    return {
+      matriz: matriz as unknown as MatrizProgreso,
+      total_pasos: 0,
+      total_aciertos: 0,
+      total_fallos: 0,
+      porcentaje: null,
+    };
   }
 
   const ultimaPorEjercicio = new Map<string, ResolucionEjercicio>();
@@ -1621,6 +1782,16 @@ export function calcularMatrizActualRonda(
   for (const res of ultimaPorEjercicio.values()) {
     const porPaso = obtenerUltimasEvaluacionesPorPaso(res);
     for (const ev of porPaso.values()) {
+      if (!esCategoriaPermitidaEnModulo(moduloDestino, ev.categoria)) {
+        throw new Error(
+          `La categoría "${String(ev.categoria)}" no pertenece al módulo "${moduloDestino.id}".`
+        );
+      }
+      if (!esCursoPermitidoEnModulo(moduloDestino, ev.curso)) {
+        throw new Error(
+          `El curso "${String(ev.curso)}" no pertenece al módulo "${moduloDestino.id}".`
+        );
+      }
       totalPasos += 1;
       if (ev.acierto) {
         matriz[ev.categoria][ev.curso].aciertos += 1;
@@ -1634,7 +1805,7 @@ export function calcularMatrizActualRonda(
 
   const porcentaje = totalPasos > 0 ? Math.round((totalAciertos / totalPasos) * 100) : null;
   return {
-    matriz,
+    matriz: matriz as unknown as MatrizProgreso,
     total_pasos: totalPasos,
     total_aciertos: totalAciertos,
     total_fallos: totalFallos,
@@ -1643,18 +1814,19 @@ export function calcularMatrizActualRonda(
 }
 
 function construirDiferenciasCategoria(
-  catA: Record<CategoriaErrorId, MetricasCategoriaRonda>,
-  catB: Record<CategoriaErrorId, MetricasCategoriaRonda>,
-  corrA?: Record<CategoriaErrorId, number>,
-  corrB?: Record<CategoriaErrorId, number>
+  catA: Record<string, MetricasCategoriaRonda>,
+  catB: Record<string, MetricasCategoriaRonda>,
+  modulo: DescriptorModulo,
+  corrA?: Record<string, number>,
+  corrB?: Record<string, number>
 ): DiferenciaCategoriaRonda[] {
-  return CATEGORIAS_ERROR.map((cat) => {
+  return modulo.categorias.map((cat) => {
     const a = catA[cat.id];
     const b = catB[cat.id];
     const cA = corrA ? corrA[cat.id] : undefined;
     const cB = corrB ? corrB[cat.id] : undefined;
     return {
-      categoria: cat.id,
+      categoria: cat.id as CategoriaErrorId,
       aciertos_a: a.aciertos,
       fallos_a: a.fallos,
       total_a: a.total_evaluaciones,
@@ -1675,26 +1847,42 @@ function construirDiferenciasCategoria(
 }
 
 /**
- * Compara dos rondas (A como referencia, B como comparada) separando:
- * ejercicios únicos, resoluciones, rendimiento actual por categoría, historial bruto y correcciones.
+ * Compara dos rondas (A como referencia, B como comparada) dentro del mismo módulo.
+ * Devuelve `null` si el módulo es inválido, si ambas rondas son la misma o si no
+ * pertenecen exactamente al mismo módulo.
  */
 export function compararRondas(
   progreso: ProgresoLocalV3,
   rondaAId: string,
-  rondaBId: string
+  rondaBId: string,
+  opciones?: { modulo?: DescriptorModulo | string }
 ): ComparacionRondas | null {
   if (rondaAId === rondaBId) return null;
-  const rondaA = calcularMetricasRonda(progreso, rondaAId);
-  const rondaB = calcularMetricasRonda(progreso, rondaBId);
+
+  const resMod = resolverModuloParaProgreso(progreso, opciones?.modulo);
+  if (!resMod.ok) return null;
+  const moduloDestino = resMod.modulo;
+
+  if (!validarPertenenciaModulo(progreso, moduloDestino).ok) return null;
+
+  const rawA = progreso.rondas.find((r) => r.id === rondaAId);
+  const rawB = progreso.rondas.find((r) => r.id === rondaBId);
+  if (!rawA || !rawB) return null;
+  if (rawA.materia !== rawB.materia || rawA.moduloId !== rawB.moduloId) return null;
+
+  const rondaA = calcularMetricasRonda(progreso, rondaAId, { modulo: moduloDestino });
+  const rondaB = calcularMetricasRonda(progreso, rondaBId, { modulo: moduloDestino });
   if (!rondaA || !rondaB) return null;
 
   const porCategoriaActual = construirDiferenciasCategoria(
     rondaA.por_categoria_actual,
-    rondaB.por_categoria_actual
+    rondaB.por_categoria_actual,
+    moduloDestino
   );
   const porCategoriaHistorial = construirDiferenciasCategoria(
     rondaA.por_categoria_historial,
     rondaB.por_categoria_historial,
+    moduloDestino,
     rondaA.correcciones_por_categoria,
     rondaB.correcciones_por_categoria
   );
@@ -1745,8 +1933,11 @@ export function compararRondas(
  * Proyecta un ProgresoLocalV3 al formato SesionMapaCalor (v2.0.0) para mantener
  * compatibilidad total con los consumidores visuales existentes sin truncar el historial v3.
  */
-export function proyectarASesionV2(progreso: ProgresoLocalV3): SesionMapaCalor {
-  const { matriz, total_respuestas, total_aciertos } = calcularMatrizYTotales(progreso);
+export function proyectarASesionV2(
+  progreso: ProgresoLocalV3,
+  opciones?: { modulo?: DescriptorModulo | string }
+): SesionMapaCalor {
+  const { matriz, total_respuestas, total_aciertos } = calcularMatrizYTotales(progreso, opciones);
   const eventos: EvaluacionPaso[] = [];
 
   for (const ronda of progreso.rondas) {
@@ -1783,7 +1974,7 @@ export function proyectarASesionV2(progreso: ProgresoLocalV3): SesionMapaCalor {
 
 export function exportarProgresoJSON(
   progreso: ProgresoLocalV3,
-  opciones?: { idsBanco?: Iterable<string>; exportado_en?: string }
+  opciones?: { idsBanco?: Iterable<string>; exportado_en?: string; modulo?: DescriptorModulo | string }
 ): ExportacionProgresoJSON {
   const copia = clonarProgresoV3(progreso);
   if (opciones?.idsBanco) {
@@ -1806,7 +1997,31 @@ export function exportarProgresoJSON(
     }
   }
 
-  const totales = calcularMatrizYTotales(copia);
+  const resMod = resolverModuloParaProgreso(copia, opciones?.modulo);
+  let totales: { total_respuestas: number; total_aciertos: number };
+  if (resMod.ok) {
+    totales = calcularMatrizYTotales(copia, { modulo: resMod.modulo });
+  } else if (opciones?.modulo !== undefined) {
+    throw new Error(resMod.error);
+  } else {
+    // Compatibilidad de serialización para progreso de módulo no registrado en el registro global
+    // (sin alterar ni relajar las validaciones de cálculo, carga, guardado ni importación).
+    let resp = 0;
+    let ac = 0;
+    for (const ronda of copia.rondas) {
+      for (const ev of ronda.evaluaciones_historicas) {
+        resp += 1;
+        if (ev.acierto) ac += 1;
+      }
+      for (const res of ronda.resoluciones) {
+        for (const ev of res.evaluaciones) {
+          resp += 1;
+          if (ev.acierto) ac += 1;
+        }
+      }
+    }
+    totales = { total_respuestas: resp, total_aciertos: ac };
+  }
 
   return {
     tipo: EXPORTACION_TIPO,
@@ -1827,25 +2042,46 @@ export function exportarProgresoJSON(
   };
 }
 
-function validarMatriz(val: unknown, ruta: string, errores: string[]): void {
+function validarMatriz(
+  val: unknown,
+  ruta: string,
+  errores: string[],
+  modulo: DescriptorModulo = MODULO_OPERACIONES_COMBINADAS
+): void {
   if (!esObjetoPlano(val)) {
     errores.push(`${ruta} debe ser un objeto.`);
     return;
   }
-  for (const cat of CATEGORIAS_ERROR) {
+  const categoriasSet = new Set(modulo.categorias.map((c) => c.id));
+  const cursosSet = new Set(modulo.cursos.map((c) => c.id));
+
+  for (const clave of Object.keys(val)) {
+    if (!categoriasSet.has(clave)) {
+      errores.push(`${ruta}.${clave} no es una categoría permitida en el módulo "${modulo.id}".`);
+    }
+  }
+
+  for (const cat of modulo.categorias) {
     const fila = val[cat.id];
     if (!esObjetoPlano(fila)) {
       errores.push(`${ruta}.${cat.id} debe ser un objeto.`);
       continue;
     }
-    for (const curso of CURSOS_IDS) {
-      const celda = fila[curso];
+    for (const claveCurso of Object.keys(fila)) {
+      if (!cursosSet.has(claveCurso)) {
+        errores.push(
+          `${ruta}.${cat.id}.${claveCurso} no es un curso permitido en el módulo "${modulo.id}".`
+        );
+      }
+    }
+    for (const curso of modulo.cursos) {
+      const celda = fila[curso.id];
       if (!esObjetoPlano(celda)) {
-        errores.push(`${ruta}.${cat.id}.${curso} debe ser un objeto.`);
+        errores.push(`${ruta}.${cat.id}.${curso.id} debe ser un objeto.`);
         continue;
       }
       if (!esEnteroNoNegativo(celda.aciertos) || !esEnteroNoNegativo(celda.fallos)) {
-        errores.push(`${ruta}.${cat.id}.${curso} contiene conteos inválidos.`);
+        errores.push(`${ruta}.${cat.id}.${curso.id} contiene conteos inválidos.`);
       }
     }
   }
@@ -1857,6 +2093,7 @@ function validarEvaluacionPaso(
   rondaIdEsperado: string,
   resolucionIdEsperado: string | null,
   errores: string[],
+  modulo: DescriptorModulo,
   resolucionEsperada?: { ejercicioId?: unknown; curso?: unknown }
 ): EvaluacionPaso | null {
   if (!esObjetoPlano(val)) {
@@ -1865,9 +2102,9 @@ function validarEvaluacionPaso(
   }
   if (!esStringNoVacio(val.id)) errores.push(`${ruta}.id inválido.`);
   if (!esStringNoVacio(val.ejercicioId)) errores.push(`${ruta}.ejercicioId inválido.`);
-  if (!esCursoValido(val.curso)) errores.push(`${ruta}.curso inválido.`);
+  if (!esCursoValido(val.curso, modulo)) errores.push(`${ruta}.curso inválido.`);
   if (!esEnteroPositivo(val.pasoOrden)) errores.push(`${ruta}.pasoOrden inválido.`);
-  if (!esCategoriaValida(val.categoria)) errores.push(`${ruta}.categoria inválida.`);
+  if (!esCategoriaValida(val.categoria, modulo)) errores.push(`${ruta}.categoria inválida.`);
   if (typeof val.acierto !== 'boolean') errores.push(`${ruta}.acierto debe ser booleano.`);
   if (!esFechaISOValida(val.timestamp)) errores.push(`${ruta}.timestamp inválido.`);
   if (!esStringNoVacio(val.rondaId) || val.rondaId !== rondaIdEsperado) {
@@ -1891,8 +2128,8 @@ function validarEvaluacionPaso(
     }
     if (
       resolucionEsperada &&
-      esCursoValido(resolucionEsperada.curso) &&
-      esCursoValido(val.curso) &&
+      esCursoValido(resolucionEsperada.curso, modulo) &&
+      esCursoValido(val.curso, modulo) &&
       val.curso !== resolucionEsperada.curso
     ) {
       errores.push(`${ruta}.curso no coincide con la resolución contenedora.`);
@@ -1920,17 +2157,26 @@ export function validarEstructuraProgresoV3(
   const errores: string[] = [];
   const idsEjercicios = new Set<string>();
 
+  if (!esObjetoPlano(entrada)) {
+    return { errores: ['El progreso debe ser un objeto JSON.'], idsEjercicios };
+  }
+
   let moduloDestino: DescriptorModulo | undefined;
+  let moduloValidacion: DescriptorModulo = MODULO_OPERACIONES_COMBINADAS;
   if (opciones?.modulo !== undefined) {
     const resMod = resolverModulo(opciones.modulo);
     if (!resMod.ok) {
       return { errores: [resMod.error], idsEjercicios };
     }
     moduloDestino = resMod.modulo;
-  }
-
-  if (!esObjetoPlano(entrada)) {
-    return { errores: ['El progreso debe ser un objeto JSON.'], idsEjercicios };
+    moduloValidacion = resMod.modulo;
+  } else if (entrada.moduloId !== undefined) {
+    const resMod = resolverModuloParaProgreso(entrada);
+    if (!resMod.ok) {
+      return { errores: [resMod.error], idsEjercicios };
+    }
+    moduloDestino = resMod.modulo;
+    moduloValidacion = resMod.modulo;
   }
   if (entrada.version !== PROGRESO_SCHEMA_VERSION) {
     errores.push(`Versión de progreso no compatible: ${String(entrada.version)}.`);
@@ -2015,7 +2261,7 @@ export function validarEstructuraProgresoV3(
         } else {
           idsEjercicios.add(res.ejercicioId);
         }
-        if (!esCursoValido(res.curso)) errores.push(`${resPath}.curso inválido.`);
+        if (!esCursoValido(res.curso, moduloValidacion)) errores.push(`${resPath}.curso inválido.`);
         if (res.rondaId !== r.id) {
           errores.push(`${resPath}.rondaId no coincide con la ronda contenedora.`);
         }
@@ -2046,6 +2292,7 @@ export function validarEstructuraProgresoV3(
               r.id,
               res.id,
               errores,
+              moduloValidacion,
               { ejercicioId: res.ejercicioId, curso: res.curso }
             );
             if (ev && esStringNoVacio(ev.id)) {
@@ -2079,7 +2326,8 @@ export function validarEstructuraProgresoV3(
           `${rPath}.evaluaciones_historicas[${hi}]`,
           r.id,
           null,
-          errores
+          errores,
+          moduloValidacion
         );
         if (ev && esStringNoVacio(ev.id)) {
           if (idsEvaluaciones.has(ev.id)) {
@@ -2131,9 +2379,12 @@ export function validarEstructuraProgresoV3(
           );
         }
         const erroresAntesMatriz = errores.length;
-        validarMatriz(leg.matriz, `${legPath}.matriz`, errores);
+        validarMatriz(leg.matriz, `${legPath}.matriz`, errores, moduloValidacion);
         if (errores.length === erroresAntesMatriz && totRespValido && totAcValido) {
-          const sumas = sumarMatriz(leg.matriz as MatrizProgreso);
+          const sumas = sumarMatriz(
+            leg.matriz as MatrizProgresoGenerica,
+            moduloValidacion
+          );
           if (
             sumas.respuestas !== (leg.total_respuestas as number) ||
             sumas.aciertos !== (leg.total_aciertos as number)
@@ -2775,18 +3026,40 @@ function compararTimestampsISO(a: string, b: string): number {
  */
 export function obtenerDetalleCeldaMapaCalor(
   progreso: ProgresoLocalV3,
-  curso: CursoESO,
-  categoria: CategoriaErrorId,
-  rondaId?: string
+  curso: CursoESO | (string & {}),
+  categoria: CategoriaErrorId | (string & {}),
+  rondaId?: string,
+  opciones?: { modulo?: DescriptorModulo | string }
 ): DetalleCeldaMapaCalor {
+  const resMod = resolverModuloParaProgreso(progreso, opciones?.modulo);
+  if (!resMod.ok) {
+    throw new Error(resMod.error);
+  }
+  const moduloDestino = resMod.modulo;
+
+  const pertenencia = validarPertenenciaModulo(progreso, moduloDestino);
+  if (!pertenencia.ok) {
+    throw new Error(pertenencia.errores[0]);
+  }
+  if (!esCursoPermitidoEnModulo(moduloDestino, curso)) {
+    throw new Error(
+      `El curso "${String(curso)}" no está permitido en el módulo "${moduloDestino.id}".`
+    );
+  }
+  if (!esCategoriaPermitidaEnModulo(moduloDestino, categoria)) {
+    throw new Error(
+      `La categoría "${String(categoria)}" no está permitida en el módulo "${moduloDestino.id}".`
+    );
+  }
+
   const ronda = rondaId
     ? progreso.rondas.find((r) => r.id === rondaId)
     : obtenerRondaActiva(progreso);
 
   if (!ronda) {
     return {
-      curso,
-      categoria,
+      curso: curso as CursoESO,
+      categoria: categoria as CategoriaErrorId,
       rondaId: rondaId ?? progreso.ronda_activa_id,
       rondaNombre: '',
       correctos: [],
@@ -2870,8 +3143,8 @@ export function obtenerDetalleCeldaMapaCalor(
     const estadoRes = calcularEstadoResolucion(ultimaRes);
     const diagnostico: DiagnosticoEjercicioCelda = {
       ejercicioId: ultimaRes.ejercicioId,
-      curso,
-      categoria,
+      curso: curso as CursoESO,
+      categoria: categoria as CategoriaErrorId,
       rondaId: ronda.id,
       origen: 'resolucion_v3',
       estado:
@@ -2911,7 +3184,7 @@ export function obtenerDetalleCeldaMapaCalor(
     for (const ev of eventos) {
       if (ev.curso !== curso) continue;
       const catsV3 = categoriasV3PorEjercicio.get(ev.ejercicioId);
-      if (catsV3 && catsV3.has(categoria)) continue;
+      if (catsV3 && catsV3.has(categoria as CategoriaErrorId)) continue;
       const lista = porEjercicio.get(ev.ejercicioId) ?? [];
       lista.push(ev);
       porEjercicio.set(ev.ejercicioId, lista);
@@ -2962,8 +3235,8 @@ export function obtenerDetalleCeldaMapaCalor(
       const catsV3 = categoriasV3PorEjercicio.get(ejercicioId);
       salida.push({
         ejercicioId,
-        curso,
-        categoria,
+        curso: curso as CursoESO,
+        categoria: categoria as CategoriaErrorId,
         rondaId: ronda.id,
         origen,
         estado: pasosIncorrectosCat > 0 ? 'incorrecto' : 'correcto',
@@ -2974,7 +3247,7 @@ export function obtenerDetalleCeldaMapaCalor(
         tuvoFalloCorregido,
         totalEvaluacionesCategoria: totalEvalCat,
         ultimoTimestamp: maxTimestamp,
-        ...(catsV3 && catsV3.size > 0 && !catsV3.has(categoria)
+        ...(catsV3 && catsV3.size > 0 && !catsV3.has(categoria as CategoriaErrorId)
           ? { tieneResolucionV3EnOtraCategoria: true }
           : {}),
       });
@@ -2998,9 +3271,10 @@ export function obtenerDetalleCeldaMapaCalor(
 
   // 3. Conteos agregados de legado v2 para esta casilla (solo en la ronda que lo posee).
   let legadoAgregado: DetalleCeldaMapaCalor['legado_agregado'] = null;
-  if (ronda.legado_v2_agregado) {
-    const celdaLeg = ronda.legado_v2_agregado.matriz[categoria][curso];
-    if (celdaLeg.aciertos + celdaLeg.fallos > 0) {
+  if (ronda.legado_v2_agregado && moduloDestino.admiteLegadoV2) {
+    const matLeg = ronda.legado_v2_agregado.matriz as unknown as MatrizProgresoGenerica;
+    const celdaLeg = matLeg[categoria]?.[curso];
+    if (celdaLeg && celdaLeg.aciertos + celdaLeg.fallos > 0) {
       const eventosDetalladosEnCelda = eventosMigradosV2.filter(
         (ev) => ev.curso === curso && ev.categoria === categoria
       ).length;
@@ -3021,8 +3295,8 @@ export function obtenerDetalleCeldaMapaCalor(
     (historicosV2.length > 0 || registrosShimLegado.length > 0 || legadoAgregado !== null);
 
   return {
-    curso,
-    categoria,
+    curso: curso as CursoESO,
+    categoria: categoria as CategoriaErrorId,
     rondaId: ronda.id,
     rondaNombre: ronda.nombre,
     correctos,
@@ -3042,19 +3316,34 @@ export function obtenerDetalleCeldaMapaCalor(
  * Construye la matriz completa de diagnóstico para una ronda (por defecto la activa)
  * reutilizando `obtenerDetalleCeldaMapaCalor` en cada casilla para garantizar coherencia
  * total entre los números de la matriz y el detalle desplegado.
+ * Iterada estrictamente a partir de las categorías y cursos declarados por `DescriptorModulo`.
  */
 export function calcularMatrizDiagnosticoRonda(
   progreso: ProgresoLocalV3,
-  rondaId?: string
+  rondaId?: string,
+  opciones?: { modulo?: DescriptorModulo | string }
 ): Record<CategoriaErrorId, Record<CursoESO, ResumenCeldaMapaCalor>> {
-  const matriz = {} as Record<CategoriaErrorId, Record<CursoESO, ResumenCeldaMapaCalor>>;
-  for (const cat of CATEGORIAS_ERROR) {
-    matriz[cat.id] = {} as Record<CursoESO, ResumenCeldaMapaCalor>;
-    for (const curso of CURSOS_IDS) {
-      const detalle = obtenerDetalleCeldaMapaCalor(progreso, curso, cat.id, rondaId);
-      matriz[cat.id][curso] = {
-        curso,
-        categoria: cat.id,
+  const resMod = resolverModuloParaProgreso(progreso, opciones?.modulo);
+  if (!resMod.ok) {
+    throw new Error(resMod.error);
+  }
+  const moduloDestino = resMod.modulo;
+
+  const pertenencia = validarPertenenciaModulo(progreso, moduloDestino);
+  if (!pertenencia.ok) {
+    throw new Error(pertenencia.errores[0]);
+  }
+
+  const matriz: Record<string, Record<string, ResumenCeldaMapaCalor>> = {};
+  for (const cat of moduloDestino.categorias) {
+    matriz[cat.id] = {};
+    for (const curso of moduloDestino.cursos) {
+      const detalle = obtenerDetalleCeldaMapaCalor(progreso, curso.id, cat.id, rondaId, {
+        modulo: moduloDestino,
+      });
+      matriz[cat.id][curso.id] = {
+        curso: curso.id as CursoESO,
+        categoria: cat.id as CategoriaErrorId,
         correctos: detalle.correctos.length,
         incorrectos: detalle.incorrectos.length,
         en_curso: detalle.en_curso.length,
@@ -3068,7 +3357,7 @@ export function calcularMatrizDiagnosticoRonda(
       };
     }
   }
-  return matriz;
+  return matriz as Record<CategoriaErrorId, Record<CursoESO, ResumenCeldaMapaCalor>>;
 }
 
 /**
