@@ -27,11 +27,19 @@ import {
   type SesionMapaCalor,
   type VistaPreviaImportacionProgreso,
 } from '../types/contract';
+import {
+  CLAVE_STORAGE_OPERACIONES_LEGADO,
+  MATERIA_POR_DEFECTO_ID,
+  MODULO_OPERACIONES_COMBINADAS,
+  resolverClaveStorageModulo,
+  resolverModulo,
+  type DescriptorModulo,
+} from '../config/modulos';
 
-export const PROGRESO_STORAGE_KEY = 'sergio_s_edu_progreso_v2';
+export const PROGRESO_STORAGE_KEY = CLAVE_STORAGE_OPERACIONES_LEGADO;
 export const PROGRESO_SCHEMA_VERSION = '3.0.0' as const;
 export const EXPORTACION_TIPO = 'aula_progreso_local' as const;
-export const MATERIA_POR_DEFECTO = 'matematicas';
+export const MATERIA_POR_DEFECTO = MATERIA_POR_DEFECTO_ID;
 export const RONDA_INICIAL_ID = 'ronda-inicial';
 export const RONDA_INICIAL_NOMBRE = 'Ronda inicial';
 export const PRIVACIDAD_PROGRESO = 'anonimo_local_sin_datos_personales' as const;
@@ -170,20 +178,122 @@ function hashFNV1a(texto: string): string {
 }
 
 /**
+ * Resuelve la clave de almacenamiento de un módulo (histórica para Operaciones combinadas,
+ * namespaced para nuevos módulos). Rechaza identificadores desconocidos o descriptores inválidos.
+ */
+export function resolverClaveStorage(
+  modulo?: DescriptorModulo | string
+): { ok: true; modulo: DescriptorModulo; claveStorage: string } | { ok: false; error: string } {
+  return resolverClaveStorageModulo(modulo);
+}
+
+/**
+ * Valida la pertenencia de un objeto de progreso (raíz, rondas y banco_ref) a un módulo destino.
+ * Permite `moduloId` ausente exclusivamente cuando el destino es el módulo histórico por defecto.
+ */
+function validarPertenenciaObjetoModulo(
+  entrada: Record<string, unknown>,
+  moduloDestino: DescriptorModulo
+): string[] {
+  const errores: string[] = [];
+  const esHistorico = moduloDestino.esModuloHistoricoPorDefecto;
+
+  if (entrada.materia !== moduloDestino.materiaId) {
+    errores.push(
+      `El progreso pertenece a la materia "${String(entrada.materia ?? 'sin especificar')}", incompatible con "${moduloDestino.materiaId}".`
+    );
+  }
+
+  if (entrada.moduloId === undefined) {
+    if (!esHistorico) {
+      errores.push(
+        `El progreso no declara moduloId y no es compatible con el módulo "${moduloDestino.id}".`
+      );
+    }
+  } else if (!esStringNoVacio(entrada.moduloId) || entrada.moduloId !== moduloDestino.id) {
+    errores.push(
+      `El progreso pertenece al módulo "${String(entrada.moduloId)}", incompatible con "${moduloDestino.id}".`
+    );
+  }
+
+  if (Array.isArray(entrada.rondas)) {
+    for (let i = 0; i < entrada.rondas.length; i++) {
+      const r = entrada.rondas[i];
+      if (!esObjetoPlano(r)) continue;
+      if (r.materia !== moduloDestino.materiaId) {
+        errores.push(
+          `rondas[${i}].materia ("${String(r.materia ?? 'sin especificar')}") es incompatible con "${moduloDestino.materiaId}".`
+        );
+      }
+      if (r.moduloId === undefined) {
+        if (!esHistorico) {
+          errores.push(
+            `rondas[${i}] no declara moduloId y no es compatible con el módulo "${moduloDestino.id}".`
+          );
+        }
+      } else if (!esStringNoVacio(r.moduloId) || r.moduloId !== moduloDestino.id) {
+        errores.push(
+          `rondas[${i}].moduloId ("${String(r.moduloId)}") es incompatible con "${moduloDestino.id}".`
+        );
+      }
+    }
+  }
+
+  if (esObjetoPlano(entrada.banco_ref)) {
+    if (entrada.banco_ref.materia !== moduloDestino.materiaId) {
+      errores.push(
+        `banco_ref.materia ("${String(entrada.banco_ref.materia ?? 'sin especificar')}") es incompatible con "${moduloDestino.materiaId}".`
+      );
+    }
+    if (entrada.banco_ref.moduloId === undefined) {
+      if (!esHistorico) {
+        errores.push(
+          `banco_ref no declara moduloId y no es compatible con el módulo "${moduloDestino.id}".`
+        );
+      }
+    } else if (
+      !esStringNoVacio(entrada.banco_ref.moduloId) ||
+      entrada.banco_ref.moduloId !== moduloDestino.id
+    ) {
+      errores.push(
+        `banco_ref.moduloId ("${String(entrada.banco_ref.moduloId)}") es incompatible con "${moduloDestino.id}".`
+      );
+    }
+  }
+
+  return errores;
+}
+
+export function validarPertenenciaModulo(
+  progreso: ProgresoLocalV3,
+  moduloDestino: DescriptorModulo = MODULO_OPERACIONES_COMBINADAS
+): { ok: boolean; errores: string[] } {
+  const errores = validarPertenenciaObjetoModulo(
+    progreso as unknown as Record<string, unknown>,
+    moduloDestino
+  );
+  return { ok: errores.length === 0, errores };
+}
+
+/**
  * Calcula una huella determinista de los IDs del banco (sin dependencias externas,
  * idéntica en navegador y Node).
  */
 export function calcularFirmaIdsBanco(
   ids: Iterable<string>,
-  materia = MATERIA_POR_DEFECTO
+  materia = MATERIA_POR_DEFECTO,
+  moduloId?: string
 ): ReferenciaBancoProgreso {
   const ordenados = Array.from(new Set(ids)).sort();
-  const payload = `${materia}::${ordenados.length}::${ordenados.join('|')}`;
+  const payload = moduloId
+    ? `${materia}::${moduloId}::${ordenados.length}::${ordenados.join('|')}`
+    : `${materia}::${ordenados.length}::${ordenados.join('|')}`;
   // Doble pase para reducir colisiones manteniendo el cálculo ligero.
   const h1 = hashFNV1a(payload);
   const h2 = hashFNV1a([...payload].reverse().join(''));
   return {
     materia,
+    ...(moduloId ? { moduloId } : {}),
     total_ejercicios: ordenados.length,
     firma_ids: `fnv1a-${h1}${h2}`,
   };
@@ -199,12 +309,13 @@ function generarId(prefijo: string): string {
 
 export function crearRonda(
   nombre: string,
-  opciones?: { id?: string; materia?: string; creada_en?: string }
+  opciones?: { id?: string; materia?: string; moduloId?: string; creada_en?: string }
 ): RondaAprendizaje {
   return {
     id: opciones?.id ?? generarId('ronda'),
     nombre: nombre.trim() || 'Nueva ronda',
     materia: opciones?.materia ?? MATERIA_POR_DEFECTO,
+    ...(opciones?.moduloId !== undefined ? { moduloId: opciones.moduloId } : {}),
     creada_en: opciones?.creada_en ?? new Date().toISOString(),
     resoluciones: [],
     evaluaciones_historicas: [],
@@ -213,19 +324,38 @@ export function crearRonda(
 
 export function crearProgresoV3Vacio(opciones?: {
   materia?: string;
+  modulo?: DescriptorModulo | string;
+  moduloId?: string;
   banco_ref?: ReferenciaBancoProgreso;
   ahora?: string;
 }): ProgresoLocalV3 {
+  let moduloResuelto: DescriptorModulo | undefined;
+  if (opciones?.modulo !== undefined) {
+    const resMod = resolverModulo(opciones.modulo);
+    if (!resMod.ok) {
+      throw new Error(resMod.error);
+    }
+    moduloResuelto = resMod.modulo;
+  }
+
   const ahora = opciones?.ahora ?? new Date().toISOString();
-  const materia = opciones?.materia ?? MATERIA_POR_DEFECTO;
+  const materia = moduloResuelto?.materiaId ?? opciones?.materia ?? MATERIA_POR_DEFECTO;
+  const moduloIdExplicito =
+    opciones?.moduloId ??
+    (moduloResuelto && !moduloResuelto.esModuloHistoricoPorDefecto
+      ? moduloResuelto.id
+      : undefined);
+
   const rondaInicial = crearRonda(RONDA_INICIAL_NOMBRE, {
     id: RONDA_INICIAL_ID,
     materia,
+    ...(moduloIdExplicito !== undefined ? { moduloId: moduloIdExplicito } : {}),
     creada_en: ahora,
   });
   return {
     version: PROGRESO_SCHEMA_VERSION,
     materia,
+    ...(moduloIdExplicito !== undefined ? { moduloId: moduloIdExplicito } : {}),
     actualizado_en: ahora,
     ronda_activa_id: rondaInicial.id,
     rondas: [rondaInicial],
@@ -268,15 +398,26 @@ function esRegistroV2Valido(val: unknown): val is RegistroAutoevaluacion {
  */
 export function migrarV2AV3(
   entrada: unknown,
-  opciones?: { ahora?: string; materia?: string; banco_ref?: ReferenciaBancoProgreso }
+  opciones?: {
+    ahora?: string;
+    materia?: string;
+    modulo?: DescriptorModulo | string;
+    banco_ref?: ReferenciaBancoProgreso;
+  }
 ): ResultadoMigracion {
   if (!esObjetoPlano(entrada)) {
     return { ok: false, error: 'El contenido almacenado no es un objeto JSON válido.' };
   }
 
+  const resMod = resolverModulo(opciones?.modulo);
+  if (!resMod.ok) {
+    return { ok: false, error: resMod.error };
+  }
+  const moduloDestino = resMod.modulo;
+
   // Idempotencia: si ya es v3.0.0 válido, validar y devolver copia normalizada sin duplicados.
   if (entrada.version === PROGRESO_SCHEMA_VERSION) {
-    const validacion = validarEstructuraProgresoV3(entrada);
+    const validacion = validarEstructuraProgresoV3(entrada, { modulo: moduloDestino });
     if (validacion.errores.length > 0) {
       return {
         ok: false,
@@ -294,6 +435,13 @@ export function migrarV2AV3(
     return {
       ok: false,
       error: `Versión de progreso no compatible para migración: ${String(entrada.version)}.`,
+    };
+  }
+
+  if (!moduloDestino.admiteLegadoV2) {
+    return {
+      ok: false,
+      error: `El módulo "${moduloDestino.id}" no admite registros heredados v2.0.0.`,
     };
   }
 
@@ -445,6 +593,7 @@ function clonarRonda(ronda: RondaAprendizaje): RondaAprendizaje {
     id: ronda.id,
     nombre: ronda.nombre,
     materia: ronda.materia,
+    ...(ronda.moduloId !== undefined ? { moduloId: ronda.moduloId } : {}),
     creada_en: ronda.creada_en,
     ...(ronda.cerrada_en !== undefined ? { cerrada_en: ronda.cerrada_en } : {}),
     resoluciones: ronda.resoluciones.map(clonarResolucion),
@@ -471,6 +620,7 @@ export function clonarProgresoV3(progreso: ProgresoLocalV3): ProgresoLocalV3 {
   return {
     version: progreso.version,
     materia: progreso.materia,
+    ...(progreso.moduloId !== undefined ? { moduloId: progreso.moduloId } : {}),
     actualizado_en: progreso.actualizado_en,
     ronda_activa_id: progreso.ronda_activa_id,
     rondas: progreso.rondas.map(clonarRonda),
@@ -478,6 +628,9 @@ export function clonarProgresoV3(progreso: ProgresoLocalV3): ProgresoLocalV3 {
       ? {
           banco_ref: {
             materia: progreso.banco_ref.materia,
+            ...(progreso.banco_ref.moduloId !== undefined
+              ? { moduloId: progreso.banco_ref.moduloId }
+              : {}),
             total_ejercicios: progreso.banco_ref.total_ejercicios,
             firma_ids: progreso.banco_ref.firma_ids,
           },
@@ -500,8 +653,28 @@ function esErrorCuota(err: unknown): boolean {
 
 export function guardarProgresoV3(
   progreso: ProgresoLocalV3,
-  adapter?: StorageAdapter | null
+  adapter?: StorageAdapter | null,
+  opciones?: { modulo?: DescriptorModulo | string }
 ): ResultadoOperacionStorage {
+  const resMod = resolverModulo(opciones?.modulo);
+  if (!resMod.ok) {
+    return {
+      ok: false,
+      code: 'unknown',
+      error: resMod.error,
+    };
+  }
+  const moduloDestino = resMod.modulo;
+
+  const pertenencia = validarPertenenciaModulo(progreso, moduloDestino);
+  if (!pertenencia.ok) {
+    return {
+      ok: false,
+      code: 'unknown',
+      error: pertenencia.errores[0],
+    };
+  }
+
   const storage = adapter === undefined ? obtenerStorageNavegador() : adapter;
   if (!storage) {
     return {
@@ -511,7 +684,7 @@ export function guardarProgresoV3(
     };
   }
   try {
-    storage.setItem(PROGRESO_STORAGE_KEY, JSON.stringify(progreso));
+    storage.setItem(moduloDestino.claveStorage, JSON.stringify(progreso));
     return { ok: true };
   } catch (err) {
     if (esErrorCuota(err)) {
@@ -532,12 +705,38 @@ export function guardarProgresoV3(
 
 export function cargarProgresoV3(
   adapter?: StorageAdapter | null,
-  opciones?: { ahora?: string; materia?: string; banco_ref?: ReferenciaBancoProgreso }
+  opciones?: {
+    ahora?: string;
+    materia?: string;
+    modulo?: DescriptorModulo | string;
+    banco_ref?: ReferenciaBancoProgreso;
+  }
 ): ResultadoCargaProgreso {
+  const resMod = resolverModulo(opciones?.modulo);
+  if (!resMod.ok) {
+    return {
+      progreso: crearProgresoV3Vacio({
+        ahora: opciones?.ahora,
+        materia: opciones?.materia,
+        banco_ref: opciones?.banco_ref,
+      }),
+      migrado: false,
+      origenVersion: 'nuevo',
+      error: resMod.error,
+    };
+  }
+  const moduloDestino = resMod.modulo;
+  const opcionesVacio = {
+    ahora: opciones?.ahora,
+    materia: moduloDestino.materiaId,
+    modulo: moduloDestino,
+    banco_ref: opciones?.banco_ref,
+  };
+
   const storage = adapter === undefined ? obtenerStorageNavegador() : adapter;
   if (!storage) {
     return {
-      progreso: crearProgresoV3Vacio(opciones),
+      progreso: crearProgresoV3Vacio(opcionesVacio),
       migrado: false,
       origenVersion: 'nuevo',
       error: 'Almacenamiento local no disponible.',
@@ -546,10 +745,10 @@ export function cargarProgresoV3(
 
   let raw: string | null = null;
   try {
-    raw = storage.getItem(PROGRESO_STORAGE_KEY);
+    raw = storage.getItem(moduloDestino.claveStorage);
   } catch (err) {
     return {
-      progreso: crearProgresoV3Vacio(opciones),
+      progreso: crearProgresoV3Vacio(opcionesVacio),
       migrado: false,
       origenVersion: 'nuevo',
       error: err instanceof Error ? err.message : 'No se pudo leer el almacenamiento local.',
@@ -558,7 +757,7 @@ export function cargarProgresoV3(
 
   if (raw === null || raw.trim() === '') {
     return {
-      progreso: crearProgresoV3Vacio(opciones),
+      progreso: crearProgresoV3Vacio(opcionesVacio),
       migrado: false,
       origenVersion: 'nuevo',
     };
@@ -570,18 +769,18 @@ export function cargarProgresoV3(
   } catch {
     // Nunca sobrescribir ni borrar el contenido original corrupto.
     return {
-      progreso: crearProgresoV3Vacio(opciones),
+      progreso: crearProgresoV3Vacio(opcionesVacio),
       migrado: false,
       error: 'El progreso guardado está dañado (JSON inválido). Se ha conservado intacto sin sobrescribirlo.',
       rawPreservado: raw,
     };
   }
 
-  const migracion = migrarV2AV3(parsed, opciones);
+  const migracion = migrarV2AV3(parsed, opcionesVacio);
   if (!migracion.ok || !migracion.progreso) {
     // Conservar intacto el contenido original.
     return {
-      progreso: crearProgresoV3Vacio(opciones),
+      progreso: crearProgresoV3Vacio(opcionesVacio),
       migrado: false,
       error: migracion.error ?? 'No se pudo migrar el progreso almacenado.',
       rawPreservado: raw,
@@ -590,7 +789,7 @@ export function cargarProgresoV3(
 
   const eraV3 = esObjetoPlano(parsed) && parsed.version === PROGRESO_SCHEMA_VERSION;
   if (!eraV3) {
-    const guardado = guardarProgresoV3(migracion.progreso, storage);
+    const guardado = guardarProgresoV3(migracion.progreso, storage, { modulo: moduloDestino });
     if (!guardado.ok) {
       return {
         progreso: migracion.progreso,
@@ -614,12 +813,27 @@ export function cargarProgresoV3(
   };
 }
 
-export function reiniciarProgresoV3(adapter?: StorageAdapter | null): {
+export function reiniciarProgresoV3(
+  adapter?: StorageAdapter | null,
+  opciones?: { modulo?: DescriptorModulo | string }
+): {
   progreso: ProgresoLocalV3;
   resultado: ResultadoOperacionStorage;
 } {
+  const resMod = resolverModulo(opciones?.modulo);
+  if (!resMod.ok) {
+    return {
+      progreso: crearProgresoV3Vacio(),
+      resultado: {
+        ok: false,
+        code: 'unknown',
+        error: resMod.error,
+      },
+    };
+  }
+  const moduloDestino = resMod.modulo;
   const storage = adapter === undefined ? obtenerStorageNavegador() : adapter;
-  const vacio = crearProgresoV3Vacio();
+  const vacio = crearProgresoV3Vacio({ modulo: moduloDestino });
   if (!storage) {
     return {
       progreso: vacio,
@@ -631,7 +845,7 @@ export function reiniciarProgresoV3(adapter?: StorageAdapter | null): {
     };
   }
   try {
-    storage.removeItem(PROGRESO_STORAGE_KEY);
+    storage.removeItem(moduloDestino.claveStorage);
     return { progreso: vacio, resultado: { ok: true } };
   } catch (err) {
     return {
@@ -1573,7 +1787,7 @@ export function exportarProgresoJSON(
 ): ExportacionProgresoJSON {
   const copia = clonarProgresoV3(progreso);
   if (opciones?.idsBanco) {
-    copia.banco_ref = calcularFirmaIdsBanco(opciones.idsBanco, copia.materia);
+    copia.banco_ref = calcularFirmaIdsBanco(opciones.idsBanco, copia.materia, copia.moduloId);
   }
 
   let totalResoluciones = 0;
@@ -1696,12 +1910,24 @@ function validarEvaluacionPaso(
   return val as unknown as EvaluacionPaso;
 }
 
-export function validarEstructuraProgresoV3(entrada: unknown): {
+export function validarEstructuraProgresoV3(
+  entrada: unknown,
+  opciones?: { modulo?: DescriptorModulo | string }
+): {
   errores: string[];
   idsEjercicios: Set<string>;
 } {
   const errores: string[] = [];
   const idsEjercicios = new Set<string>();
+
+  let moduloDestino: DescriptorModulo | undefined;
+  if (opciones?.modulo !== undefined) {
+    const resMod = resolverModulo(opciones.modulo);
+    if (!resMod.ok) {
+      return { errores: [resMod.error], idsEjercicios };
+    }
+    moduloDestino = resMod.modulo;
+  }
 
   if (!esObjetoPlano(entrada)) {
     return { errores: ['El progreso debe ser un objeto JSON.'], idsEjercicios };
@@ -1711,6 +1937,14 @@ export function validarEstructuraProgresoV3(entrada: unknown): {
   }
   if (!esStringNoVacio(entrada.materia)) {
     errores.push('progreso.materia debe ser un texto no vacío.');
+  }
+  if (entrada.moduloId !== undefined && !esStringNoVacio(entrada.moduloId)) {
+    errores.push('progreso.moduloId debe ser un texto no vacío cuando está presente.');
+  }
+  if (moduloDestino) {
+    for (const errMod of validarPertenenciaObjetoModulo(entrada, moduloDestino)) {
+      errores.push(errMod);
+    }
   }
   if (!esFechaISOValida(entrada.actualizado_en)) {
     errores.push('progreso.actualizado_en debe ser una fecha ISO válida.');
@@ -1745,6 +1979,9 @@ export function validarEstructuraProgresoV3(entrada: unknown): {
 
     if (!esStringNoVacio(r.nombre)) errores.push(`${rPath}.nombre inválido.`);
     if (!esStringNoVacio(r.materia)) errores.push(`${rPath}.materia inválido.`);
+    if (r.moduloId !== undefined && !esStringNoVacio(r.moduloId)) {
+      errores.push(`${rPath}.moduloId debe ser un texto no vacío cuando está presente.`);
+    }
     if (!esFechaISOValida(r.creada_en)) errores.push(`${rPath}.creada_en inválido.`);
     if (r.cerrada_en !== undefined) {
       if (!esFechaISOValida(r.cerrada_en)) {
@@ -1921,6 +2158,12 @@ export function validarEstructuraProgresoV3(entrada: unknown): {
       if (!esStringNoVacio(entrada.banco_ref.materia)) {
         errores.push('progreso.banco_ref.materia inválido.');
       }
+      if (
+        entrada.banco_ref.moduloId !== undefined &&
+        !esStringNoVacio(entrada.banco_ref.moduloId)
+      ) {
+        errores.push('progreso.banco_ref.moduloId inválido.');
+      }
       if (!esEnteroNoNegativo(entrada.banco_ref.total_ejercicios)) {
         errores.push('progreso.banco_ref.total_ejercicios inválido.');
       }
@@ -2029,6 +2272,69 @@ function combinarProgresos(
   };
 }
 
+/**
+ * Combina dos objetos de progreso v3 únicamente si ambos pertenecen exactamente
+ * al mismo módulo validado. Nunca mezcla materias ni módulos diferentes.
+ */
+export function combinarProgresosV3(
+  actual: ProgresoLocalV3,
+  entrante: ProgresoLocalV3,
+  opciones?: { modulo?: DescriptorModulo | string }
+): {
+  ok: boolean;
+  estado: 'valida' | 'incompatible';
+  mensaje: string;
+  errores: string[];
+  progreso?: ProgresoLocalV3;
+  estadisticas?: {
+    rondasAnadidas: number;
+    resolucionesAnadidas: number;
+    evaluacionesAnadidas: number;
+    duplicadosOmitidos: number;
+  };
+} {
+  const resMod = resolverModulo(opciones?.modulo);
+  if (!resMod.ok) {
+    return {
+      ok: false,
+      estado: 'incompatible',
+      mensaje: resMod.error,
+      errores: [resMod.error],
+    };
+  }
+  const moduloDestino = resMod.modulo;
+
+  const erroresActual = validarPertenenciaModulo(actual, moduloDestino).errores;
+  if (erroresActual.length > 0) {
+    return {
+      ok: false,
+      estado: 'incompatible',
+      mensaje: `El progreso actual es incompatible con el módulo "${moduloDestino.id}".`,
+      errores: erroresActual,
+    };
+  }
+
+  const erroresEntrante = validarPertenenciaModulo(entrante, moduloDestino).errores;
+  if (erroresEntrante.length > 0) {
+    return {
+      ok: false,
+      estado: 'incompatible',
+      mensaje: `El progreso entrante es incompatible con el módulo "${moduloDestino.id}".`,
+      errores: erroresEntrante,
+    };
+  }
+
+  const combinado = combinarProgresos(actual, entrante);
+  return {
+    ok: true,
+    estado: 'valida',
+    mensaje: 'Progresos combinados correctamente dentro del mismo módulo.',
+    errores: [],
+    progreso: combinado.progreso,
+    estadisticas: combinado.estadisticas,
+  };
+}
+
 export function tieneEvaluacionesProgreso(progreso: ProgresoLocalV3): boolean {
   return progreso.rondas.some(
     (r) =>
@@ -2064,8 +2370,34 @@ export function importarProgresoJSON(
     idsBancoActual?: Iterable<string>;
     adapter?: StorageAdapter | null;
     persistir?: boolean;
+    modulo?: DescriptorModulo | string;
   }
 ): ResultadoImportacionProgreso {
+  const resMod = resolverModulo(opciones.modulo);
+  if (!resMod.ok) {
+    return {
+      estado: 'incompatible',
+      ok: false,
+      mensaje: resMod.error,
+      errores: [resMod.error],
+      advertencias: [],
+      idsEjerciciosAusentes: [],
+    };
+  }
+  const moduloDestino = resMod.modulo;
+
+  const pertenenciaActual = validarPertenenciaModulo(progresoActual, moduloDestino);
+  if (!pertenenciaActual.ok) {
+    return {
+      estado: 'incompatible',
+      ok: false,
+      mensaje: `El progreso actual no pertenece al módulo "${moduloDestino.id}".`,
+      errores: pertenenciaActual.errores,
+      advertencias: [],
+      idsEjerciciosAusentes: [],
+    };
+  }
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(contenidoJSON);
@@ -2106,7 +2438,20 @@ export function importarProgresoJSON(
         idsEjerciciosAusentes: [],
       };
     }
-    const validacion = validarEstructuraProgresoV3(parsed.progreso);
+    if (esObjetoPlano(parsed.progreso)) {
+      const erroresModulo = validarPertenenciaObjetoModulo(parsed.progreso, moduloDestino);
+      if (erroresModulo.length > 0) {
+        return {
+          estado: 'incompatible',
+          ok: false,
+          mensaje: `El archivo pertenece a otra materia o módulo y no puede importarse en "${moduloDestino.id}".`,
+          errores: erroresModulo,
+          advertencias: [],
+          idsEjerciciosAusentes: [],
+        };
+      }
+    }
+    const validacion = validarEstructuraProgresoV3(parsed.progreso, { modulo: moduloDestino });
     if (validacion.errores.length > 0) {
       return {
         estado: 'corrupta',
@@ -2120,7 +2465,18 @@ export function importarProgresoJSON(
     progresoEntrante = clonarProgresoV3(parsed.progreso as ProgresoLocalV3);
     idsEjercicios = validacion.idsEjercicios;
   } else if (parsed.version === '2.0.0') {
-    const migrado = migrarV2AV3(parsed);
+    if (!moduloDestino.admiteLegadoV2) {
+      const msg = `Los archivos en formato v2.0.0 solo son compatibles con "${MODULO_OPERACIONES_COMBINADAS.id}" y no pueden importarse en "${moduloDestino.id}".`;
+      return {
+        estado: 'incompatible',
+        ok: false,
+        mensaje: msg,
+        errores: [msg],
+        advertencias: [],
+        idsEjerciciosAusentes: [],
+      };
+    }
+    const migrado = migrarV2AV3(parsed, { modulo: moduloDestino });
     if (!migrado.ok || !migrado.progreso) {
       return {
         estado: 'corrupta',
@@ -2135,9 +2491,22 @@ export function importarProgresoJSON(
       'Se importó un archivo en formato v2.0.0 y se migró automáticamente a v3.0.0.'
     );
     progresoEntrante = migrado.progreso;
-    idsEjercicios = validarEstructuraProgresoV3(progresoEntrante).idsEjercicios;
+    idsEjercicios = validarEstructuraProgresoV3(progresoEntrante, {
+      modulo: moduloDestino,
+    }).idsEjercicios;
   } else if (parsed.version === PROGRESO_SCHEMA_VERSION) {
-    const validacion = validarEstructuraProgresoV3(parsed);
+    const erroresModulo = validarPertenenciaObjetoModulo(parsed, moduloDestino);
+    if (erroresModulo.length > 0) {
+      return {
+        estado: 'incompatible',
+        ok: false,
+        mensaje: `El archivo pertenece a otra materia o módulo y no puede importarse en "${moduloDestino.id}".`,
+        errores: erroresModulo,
+        advertencias: [],
+        idsEjerciciosAusentes: [],
+      };
+    }
+    const validacion = validarEstructuraProgresoV3(parsed, { modulo: moduloDestino });
     if (validacion.errores.length > 0) {
       return {
         estado: 'corrupta',
@@ -2156,6 +2525,19 @@ export function importarProgresoJSON(
       ok: false,
       mensaje: `Formato o versión no compatible (${String(parsed.version ?? 'desconocida')}).`,
       errores: ['El archivo no corresponde a una exportación de progreso compatible con AULA.'],
+      advertencias: [],
+      idsEjerciciosAusentes: [],
+    };
+  }
+
+  // Defensa en profundidad: asegurar pertenencia antes de combinar o persistir.
+  const pertenenciaEntrante = validarPertenenciaModulo(progresoEntrante, moduloDestino);
+  if (!pertenenciaEntrante.ok) {
+    return {
+      estado: 'incompatible',
+      ok: false,
+      mensaje: `El progreso importado no pertenece al módulo "${moduloDestino.id}".`,
+      errores: pertenenciaEntrante.errores,
       advertencias: [],
       idsEjerciciosAusentes: [],
     };
@@ -2215,7 +2597,19 @@ export function importarProgresoJSON(
       duplicadosOmitidos: 0,
     };
   } else {
-    const combinado = combinarProgresos(progresoActual, progresoEntrante);
+    const combinado = combinarProgresosV3(progresoActual, progresoEntrante, {
+      modulo: moduloDestino,
+    });
+    if (!combinado.ok || !combinado.progreso) {
+      return {
+        estado: 'incompatible',
+        ok: false,
+        mensaje: combinado.mensaje,
+        errores: combinado.errores,
+        advertencias,
+        idsEjerciciosAusentes: idsAusentes,
+      };
+    }
     resultadoFinal = combinado.progreso;
     estadisticas = combinado.estadisticas;
   }
@@ -2235,10 +2629,11 @@ export function importarProgresoJSON(
       };
     }
 
+    const claveStorage = moduloDestino.claveStorage;
     let rawPrevio: string | null = null;
     let lecturaPreviaOk = false;
     try {
-      rawPrevio = storage.getItem(PROGRESO_STORAGE_KEY);
+      rawPrevio = storage.getItem(claveStorage);
       lecturaPreviaOk = true;
     } catch {
       rawPrevio = null;
@@ -2249,16 +2644,16 @@ export function importarProgresoJSON(
       if (!lecturaPreviaOk) return;
       try {
         if (rawPrevio === null) {
-          storage.removeItem(PROGRESO_STORAGE_KEY);
+          storage.removeItem(claveStorage);
         } else {
-          storage.setItem(PROGRESO_STORAGE_KEY, rawPrevio);
+          storage.setItem(claveStorage, rawPrevio);
         }
       } catch {
         // Si el almacenamiento también falla al revertir, se reporta igualmente el error al llamador.
       }
     };
 
-    const guardado = guardarProgresoV3(resultadoFinal, storage);
+    const guardado = guardarProgresoV3(resultadoFinal, storage, { modulo: moduloDestino });
     if (!guardado.ok) {
       revertirAlmacenamiento();
       return {
@@ -2274,7 +2669,7 @@ export function importarProgresoJSON(
     // Verificación posterior de escritura para detectar truncamientos o fallos silenciosos.
     let verificado = false;
     try {
-      const leido = storage.getItem(PROGRESO_STORAGE_KEY);
+      const leido = storage.getItem(claveStorage);
       verificado = leido === serializadoEsperado;
     } catch {
       verificado = false;
@@ -2687,6 +3082,7 @@ export function analizarArchivoImportacionProgreso(
   opciones?: {
     idsBancoActual?: Iterable<string>;
     nombreArchivo?: string;
+    modulo?: DescriptorModulo | string;
   }
 ): ResultadoAnalisisImportacion {
   const validacion = importarProgresoJSON(contenidoJSON, progresoActual, {
@@ -2694,6 +3090,7 @@ export function analizarArchivoImportacionProgreso(
     autorizado: true,
     idsBancoActual: opciones?.idsBancoActual,
     persistir: false,
+    modulo: opciones?.modulo,
   });
 
   if (!validacion.ok || !validacion.progreso) {

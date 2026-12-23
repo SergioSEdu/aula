@@ -372,6 +372,8 @@ export interface RondaAprendizaje {
   id: string;
   nombre: string;
   materia: string;
+  /** Identificador opcional del módulo propietario. Ausente en registros históricos de Operaciones combinadas. */
+  moduloId?: string;
   creada_en: string;
   cerrada_en?: string;
   resoluciones: ResolucionEjercicio[];
@@ -383,6 +385,8 @@ export interface RondaAprendizaje {
 
 export interface ReferenciaBancoProgreso {
   materia: string;
+  /** Identificador opcional del módulo asociado a la huella del banco. */
+  moduloId?: string;
   total_ejercicios: number;
   firma_ids: string;
 }
@@ -390,6 +394,8 @@ export interface ReferenciaBancoProgreso {
 export interface ProgresoLocalV3 {
   version: '3.0.0';
   materia: string;
+  /** Identificador opcional del módulo propietario. Ausente en registros históricos de Operaciones combinadas. */
+  moduloId?: string;
   actualizado_en: string;
   ronda_activa_id: string;
   rondas: RondaAprendizaje[];
