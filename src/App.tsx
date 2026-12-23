@@ -21,6 +21,13 @@ import {
   obtenerBancoPorCurso,
 } from './data/bankGenerator';
 import {
+  MODULO_POR_DEFECTO_ID,
+} from './config/modulos';
+import {
+  obtenerCatalogoPublicoModulosApp,
+  obtenerModuloAppOperativo,
+} from './config/registroModulosApp';
+import {
   calcularFirmaContenidoBancoOperaciones,
   calcularFirmaContenidoEjercicioOperaciones,
 } from './adapters/operacionesCombinadasPasoIds';
@@ -67,6 +74,7 @@ type VistaPortal =
 
 export default function App() {
   const [vista, setVista] = useState<VistaPortal>('portada');
+  const [moduloActivoId] = useState<string>(MODULO_POR_DEFECTO_ID);
   const [curso, setCurso] = useState<CursoESO>('1eso');
   const [origenLab, setOrigenLab] = useState<'curso' | 'tema'>('tema');
   const [modoHub, setModoHub] = useState<'cursos' | 'temas'>('cursos');
@@ -90,6 +98,27 @@ export default function App() {
   } | null>(null);
   const [celdaMapaSeleccionada, setCeldaMapaSeleccionada] =
     useState<SeleccionCeldaMapaCalor | null>(null);
+  const moduloActivoDef = useMemo(
+    () => obtenerModuloAppOperativo(moduloActivoId),
+    [moduloActivoId]
+  );
+  const idsModulosOperativos = useMemo(
+    () =>
+      new Set(
+        obtenerCatalogoPublicoModulosApp()
+          .filter((m) => m.operativo)
+          .map((m) => m.id)
+      ),
+    []
+  );
+  const idsBancoActivo = useMemo(
+    () => moduloActivoDef?.proveedorActividades?.obtenerIds() ?? [],
+    [moduloActivoDef]
+  );
+  const resolverResumenActividadActivo = useMemo(() => {
+    const fn = moduloActivoDef?.proveedorActividades?.obtenerResumenMapaCalor;
+    return fn ? (id: string, cursoId: string) => fn(id, cursoId) : undefined;
+  }, [moduloActivoDef]);
   const sesion = useMemo(() => proyectarASesionV2(progresoV3), [progresoV3]);
   const rondaActiva = useMemo(() => obtenerRondaActiva(progresoV3), [progresoV3]);
 
@@ -149,7 +178,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const irALab = (nuevoCurso: CursoESO, origen: 'curso' | 'tema') => {
+  const irALab = (
+    nuevoCurso: CursoESO,
+    origen: 'curso' | 'tema',
+    moduloId: string = moduloActivoId
+  ) => {
+    const destino = obtenerModuloAppOperativo(moduloId);
+    if (!destino) return;
     cambiarCurso(nuevoCurso);
     setOrigenLab(origen);
     setVista('operaciones');
@@ -799,7 +834,7 @@ export default function App() {
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                   {MODULOS_MATEMATICAS.map((mod) => {
-                    const activo = mod.estado === 'activo';
+                    const activo = mod.estado === 'activo' && idsModulosOperativos.has(mod.id);
                     return (
                       <article
                         key={mod.id}
@@ -823,22 +858,22 @@ export default function App() {
                         <div className="pt-5 mt-5 border-t border-slate-100">
                           {activo ? (
                             <div className="space-y-3">
-                              <button
-                                type="button"
-                                onClick={() => irALab(curso, 'tema')}
-                                className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 hover:text-slate-600 cursor-pointer"
-                              >
-                                Abrir {mod.titulo.toLowerCase()}
-                                <ArrowRight className="w-4 h-4" />
-                              </button>
-                              <div className="flex flex-wrap gap-1.5">
-                                {CURSOS_META.map((c) => (
-                                  <button
-                                    key={c.id}
-                                    type="button"
-                                    onClick={() => irALab(c.id, 'tema')}
-                                    className="px-2 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-900 hover:text-white rounded transition-colors cursor-pointer"
-                                  >
+                                <button
+                                  type="button"
+                                  onClick={() => irALab(curso, 'tema', mod.id)}
+                                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 hover:text-slate-600 cursor-pointer"
+                                >
+                                  Abrir {mod.titulo.toLowerCase()}
+                                  <ArrowRight className="w-4 h-4" />
+                                </button>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {CURSOS_META.map((c) => (
+                                    <button
+                                      key={c.id}
+                                      type="button"
+                                      onClick={() => irALab(c.id, 'tema', mod.id)}
+                                      className="px-2 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-900 hover:text-white rounded transition-colors cursor-pointer"
+                                    >
                                     {c.corto}
                                   </button>
                                 ))}
@@ -925,7 +960,7 @@ export default function App() {
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {temasDelCurso.map((mod) => {
-                  const activo = mod.estado === 'activo';
+                  const activo = mod.estado === 'activo' && idsModulosOperativos.has(mod.id);
                   return (
                     <article
                       key={mod.id}
@@ -950,7 +985,7 @@ export default function App() {
                         {activo ? (
                           <button
                             type="button"
-                            onClick={() => irALab(curso, 'curso')}
+                            onClick={() => irALab(curso, 'curso', mod.id)}
                             className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 hover:text-slate-600 cursor-pointer"
                           >
                             Entrar a practicar
@@ -1486,6 +1521,9 @@ export default function App() {
             celdaSeleccionada={celdaMapaSeleccionada}
             onCambiarCeldaSeleccionada={setCeldaMapaSeleccionada}
             onAbrirEjercicio={abrirEjercicioDesdeMapa}
+            modulo={moduloActivoDef?.descriptor}
+            idsBanco={idsBancoActivo}
+            resolverResumenActividad={resolverResumenActividadActivo}
           />
         )}
 

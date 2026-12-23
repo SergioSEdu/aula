@@ -1,6 +1,5 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { AlertTriangle, ArrowRight, Check, Clock, Download, RotateCcw, Upload, X } from 'lucide-react';
-import { obtenerBancoCompleto, obtenerBancoPorCurso } from '../data/bankGenerator';
 import {
   MODULO_OPERACIONES_COMBINADAS,
   obtenerCategoriaMetaModulo,
@@ -12,7 +11,6 @@ import type {
   CursoESO,
   DetalleCeldaMapaCalor,
   DiagnosticoEjercicioCelda,
-  EjercicioCombinado,
   MatrizProgresoGenerica,
   ProgresoLocalV3,
   ResumenCeldaMapaCalor,
@@ -48,6 +46,12 @@ export interface SeleccionCeldaMapaCalor {
   categoria: CategoriaErrorId;
 }
 
+export interface ResumenActividadMapaCalor {
+  id: string;
+  bloque: string;
+  texto: string;
+}
+
 interface HeatmapPanelProps {
   sesion: SesionMapaCalor;
   onResetSesion: () => void;
@@ -62,6 +66,13 @@ interface HeatmapPanelProps {
   onCambiarCeldaSeleccionada?: (seleccion: SeleccionCeldaMapaCalor | null) => void;
   onAbrirEjercicio?: (ejercicioId: string, curso: CursoESO) => void;
   modulo?: DescriptorModulo;
+  /** IDs del banco activo inyectados desde la capa de composición/módulo (opcional). */
+  idsBanco?: readonly string[];
+  /** Proveedor opcional de resumen de actividad para las tarjetas de detalle de celda. */
+  resolverResumenActividad?: (
+    actividadId: string,
+    cursoId: string
+  ) => ResumenActividadMapaCalor | undefined;
 }
 
 function intensidadCelda(aciertos: number, fallos: number): string {
@@ -82,7 +93,7 @@ function formatearPasos(pasos: number[]): string {
 
 interface TarjetaEjercicioDiagnosticoProps {
   item: DiagnosticoEjercicioCelda;
-  ejercicio?: EjercicioCombinado;
+  ejercicio?: ResumenActividadMapaCalor;
   variante: 'correcto' | 'incorrecto' | 'en_curso' | 'historico';
   onAbrirEjercicio?: (ejercicioId: string, curso: CursoESO) => void;
 }
@@ -127,7 +138,7 @@ function TarjetaEjercicioDiagnostico({
         <>
           <div className="text-xs font-medium text-slate-800 truncate">{ejercicio.bloque}</div>
           <div className="math-fallback text-xs text-slate-600 truncate">
-            {ejercicio.expresion_texto}
+            {ejercicio.texto}
           </div>
         </>
       ) : (
@@ -216,6 +227,8 @@ export function HeatmapPanel({
   onCambiarCeldaSeleccionada,
   onAbrirEjercicio,
   modulo,
+  idsBanco: idsBancoProp,
+  resolverResumenActividad,
 }: HeatmapPanelProps) {
   const moduloActivo = modulo ?? MODULO_OPERACIONES_COMBINADAS;
   const [confirmandoReset, setConfirmandoReset] = useState(false);
@@ -320,16 +333,12 @@ export function HeatmapPanel({
     ? actualRonda.total_fallos
     : sesion.total_respuestas - sesion.total_aciertos;
 
-  // Índice rápido de solo lectura del banco de ejercicios (exclusivo del módulo histórico).
-  const indiceEjercicios = useMemo(() => {
-    const mapa = new Map<string, EjercicioCombinado>();
-    if (!moduloActivo.esModuloHistoricoPorDefecto || !seleccionActual) return mapa;
-    const lista = obtenerBancoPorCurso(seleccionActual.curso as CursoESO);
-    for (const ej of lista) {
-      mapa.set(ej.id, ej);
-    }
-    return mapa;
-  }, [moduloActivo.esModuloHistoricoPorDefecto, seleccionActual]);
+  const obtenerResumenEjercicio = (
+    item: DiagnosticoEjercicioCelda
+  ): ResumenActividadMapaCalor | undefined => {
+    if (!resolverResumenActividad) return undefined;
+    return resolverResumenActividad(item.ejercicioId, item.curso);
+  };
 
   const matrizDiagnosticoGenerica = matrizDiagnostico as unknown as Record<
     string,
@@ -350,9 +359,8 @@ export function HeatmapPanel({
     : null;
 
   const idsBanco = useMemo(
-    () =>
-      moduloActivo.esModuloHistoricoPorDefecto ? obtenerBancoCompleto().map((ej) => ej.id) : [],
-    [moduloActivo.esModuloHistoricoPorDefecto]
+    () => (idsBancoProp && idsBancoProp.length > 0 ? idsBancoProp : undefined),
+    [idsBancoProp]
   );
   const hayProgresoActual = useMemo(
     () => (progresoV3 ? tieneDatosProgreso(progresoV3) : false),
@@ -368,7 +376,7 @@ export function HeatmapPanel({
     setErrorExportacion(null);
     if (progresoV3) {
       const payload = exportarProgresoJSON(progresoV3, {
-        idsBanco: moduloActivo.esModuloHistoricoPorDefecto ? idsBanco : undefined,
+        idsBanco,
         modulo: moduloActivo,
       });
       const res = intentarDescargarJSON('aula-progreso-local.json', payload);
@@ -420,7 +428,7 @@ export function HeatmapPanel({
     }
 
     const analisis = analizarArchivoImportacionProgreso(contenido, progresoV3, {
-      idsBancoActual: moduloActivo.esModuloHistoricoPorDefecto ? idsBanco : undefined,
+      idsBancoActual: idsBanco,
       nombreArchivo: file.name,
       modulo: moduloActivo,
     });
@@ -453,7 +461,7 @@ export function HeatmapPanel({
     let payload: unknown;
     try {
       payload = exportarProgresoJSON(progresoV3, {
-        idsBanco: moduloActivo.esModuloHistoricoPorDefecto ? idsBanco : undefined,
+        idsBanco,
         modulo: moduloActivo,
       });
     } catch (err) {
@@ -503,7 +511,7 @@ export function HeatmapPanel({
     const resultado = importarProgresoJSON(estadoImportacion.contenidoJSON, progresoV3, {
       modo: 'sustituir',
       autorizado: true,
-      idsBancoActual: moduloActivo.esModuloHistoricoPorDefecto ? idsBanco : undefined,
+      idsBancoActual: idsBanco,
       persistir: true,
       modulo: moduloActivo,
     });
@@ -952,7 +960,7 @@ export function HeatmapPanel({
                             <TarjetaEjercicioDiagnostico
                               key={item.ejercicioId}
                               item={item}
-                              ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                              ejercicio={obtenerResumenEjercicio(item)}
                               variante="correcto"
                               onAbrirEjercicio={onAbrirEjercicio}
                             />
@@ -982,7 +990,7 @@ export function HeatmapPanel({
                             <TarjetaEjercicioDiagnostico
                               key={item.ejercicioId}
                               item={item}
-                              ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                              ejercicio={obtenerResumenEjercicio(item)}
                               variante="incorrecto"
                               onAbrirEjercicio={onAbrirEjercicio}
                             />
@@ -1013,7 +1021,7 @@ export function HeatmapPanel({
                         <TarjetaEjercicioDiagnostico
                           key={item.ejercicioId}
                           item={item}
-                          ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                          ejercicio={obtenerResumenEjercicio(item)}
                           variante="en_curso"
                           onAbrirEjercicio={onAbrirEjercicio}
                         />
@@ -1041,7 +1049,7 @@ export function HeatmapPanel({
                         <TarjetaEjercicioDiagnostico
                           key={item.ejercicioId}
                           item={item}
-                          ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                          ejercicio={obtenerResumenEjercicio(item)}
                           variante="historico"
                           onAbrirEjercicio={onAbrirEjercicio}
                         />
@@ -1069,7 +1077,7 @@ export function HeatmapPanel({
                         <TarjetaEjercicioDiagnostico
                           key={`shim-${item.ejercicioId}`}
                           item={item}
-                          ejercicio={indiceEjercicios.get(item.ejercicioId)}
+                          ejercicio={obtenerResumenEjercicio(item)}
                           variante="historico"
                           onAbrirEjercicio={onAbrirEjercicio}
                         />

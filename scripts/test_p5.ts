@@ -559,6 +559,10 @@ test('P5 — 14. Apertura de ficha desde el detalle no registra evaluaciones ni 
       celdaSeleccionada: { curso: '1eso', categoria: 'jerarquia' },
       onCambiarCeldaSeleccionada: () => {},
       onAbrirEjercicio: simularApertura,
+      resolverResumenActividad: (actividadId, cursoId) => {
+        const ej = obtenerBancoPorCurso(cursoId as CursoESO).find((e) => e.id === actividadId);
+        return ej ? { id: ej.id, bloque: ej.bloque, texto: ej.expresion_texto } : undefined;
+      },
     })
   );
 
