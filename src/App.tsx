@@ -14,8 +14,7 @@ import { HeatmapPanel, type SeleccionCeldaMapaCalor } from './components/Heatmap
 import { MathDisplay } from './components/MathDisplay';
 import { StepPlayer } from './components/StepPlayer';
 import { TeacherPanel } from './components/TeacherPanel';
-import { generarPasoIdOperaciones } from './adapters/operacionesCombinadas';
-import { EVALUADOR_AUTOEVALUACION_ID } from './components/player/evaluators';
+import type { ResultadoEvaluacionPaso } from './components/player/evaluators';
 import {
   OBJETIVOS_POR_CURSO,
   obtenerBancoPorCurso,
@@ -215,10 +214,8 @@ export default function App() {
     borradorNuevoIntento.rondaId === progresoV3.ronda_activa_id &&
     borradorNuevoIntento.ejercicioId === ejercicioActual.id;
 
-  const handleEvaluar = (
-    pasoOrden: number,
-    acierto: boolean,
-    categoria: CategoriaErrorId
+  const handleEvaluarActividad = (
+    resultado: ResultadoEvaluacionPaso & { pasoOrden: number; pasoId: string }
   ) => {
     if (!ejercicioActual) return;
     let actual = progresoRef.current;
@@ -246,12 +243,12 @@ export default function App() {
     }
     const evaluada = registrarEvaluacionPaso(actual, {
       resolucionId: res.id,
-      pasoOrden,
-      categoria,
-      acierto,
-      pasoId: generarPasoIdOperaciones(ejercicioActual.id, pasoOrden),
-      metodoEvaluacion: 'autoevaluacion',
-      evaluadorId: EVALUADOR_AUTOEVALUACION_ID,
+      pasoOrden: resultado.pasoOrden,
+      categoria: resultado.categoriaId as CategoriaErrorId,
+      acierto: resultado.correcto,
+      pasoId: resultado.pasoId,
+      metodoEvaluacion: resultado.metodo,
+      evaluadorId: resultado.evaluadorId,
     });
     if (debeCrearNueva) {
       setBorradorNuevoIntento(null);
@@ -1394,7 +1391,7 @@ export default function App() {
                     onNextEjercicio={() =>
                       setEjercicioIdx((i) => Math.min(bancoFiltrado.length - 1, i + 1))
                     }
-                    onEvaluar={handleEvaluar}
+                    onEvaluarActividad={handleEvaluarActividad}
                     hasPrevEjercicio={safeIdx > 0}
                     hasNextEjercicio={safeIdx < bancoFiltrado.length - 1}
                     rondaActivaId={progresoV3.ronda_activa_id}

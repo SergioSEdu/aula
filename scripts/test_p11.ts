@@ -6,8 +6,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   CONTRATO_OPERACIONES_COMBINADAS,
   adaptarEjercicioCombinado,
-  generarPasoIdOperaciones,
 } from '../src/adapters/operacionesCombinadas';
+import { MANIFIESTO_PASOS_OPERACIONES } from '../src/adapters/operacionesCombinadasPasoIds';
 import {
   MODULO_OPERACIONES_COMBINADAS,
   construirClaveStorageModulo,
@@ -184,18 +184,20 @@ test('3. IDs originales de ejercicios preservados', () => {
   assert.equal(new Set(idsAdaptados).size, 699);
 });
 
-test('4. IDs deterministas y únicos de pasos', () => {
+test('4. IDs estables y únicos de pasos procedentes del manifiesto', () => {
   const idsPasos = new Set<string>();
   for (let i = 0; i < banco.length; i += 1) {
     const ej = banco[i];
     const act = adaptadas[i];
+    const entradas = MANIFIESTO_PASOS_OPERACIONES.porEjercicio[ej.id];
+    assert.ok(entradas && entradas.length === ej.pasos.length);
     for (let p = 0; p < ej.pasos.length; p += 1) {
-      const esperado = generarPasoIdOperaciones(ej.id, ej.pasos[p].orden);
-      assert.equal(esperado, `${ej.id}:p${ej.pasos[p].orden}`);
-      assert.equal(act.pasos[p].id, esperado);
+      const id = act.pasos[p].id;
+      assert.equal(id, entradas[p].pasoId);
       assert.equal(act.pasos[p].orden, ej.pasos[p].orden);
-      assert.equal(idsPasos.has(esperado), false, `ID duplicado de paso: ${esperado}`);
-      idsPasos.add(esperado);
+      assert.equal(/:p\d+$/.test(id), false, `El pasoId estable no debe depender del orden: ${id}`);
+      assert.equal(idsPasos.has(id), false, `ID duplicado de paso: ${id}`);
+      idsPasos.add(id);
     }
   }
   assert.equal(idsPasos.size, 1422);
@@ -456,6 +458,9 @@ test('12. Autoevaluación manual correcta por paso', () => {
 
 test('13. Registro independiente de pasos con categorías diferentes y trazabilidad opcional', () => {
   const ej = banco.find((e) => e.pasos.length === 2) ?? banco[0];
+  const act = adaptarEjercicioCombinado(ej);
+  const pasoId1 = act.pasos[0].id;
+  const pasoId2 = act.pasos[1].id;
   const base = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
   const ini = iniciarResolucion(base, {
     ejercicioId: ej.id,
@@ -470,7 +475,7 @@ test('13. Registro independiente de pasos con categorías diferentes y trazabili
     categoria: 'jerarquia',
     acierto: true,
     timestamp: '2026-12-01T10:02:00.000Z',
-    pasoId: generarPasoIdOperaciones(ej.id, 1),
+    pasoId: pasoId1,
     metodoEvaluacion: 'autoevaluacion',
     evaluadorId: EVALUADOR_AUTOEVALUACION_ID,
   });
@@ -480,7 +485,7 @@ test('13. Registro independiente de pasos con categorías diferentes y trazabili
     categoria: 'signos',
     acierto: false,
     timestamp: '2026-12-01T10:03:00.000Z',
-    pasoId: generarPasoIdOperaciones(ej.id, 2),
+    pasoId: pasoId2,
     metodoEvaluacion: 'autoevaluacion',
     evaluadorId: EVALUADOR_AUTOEVALUACION_ID,
   });
@@ -488,11 +493,11 @@ test('13. Registro independiente de pasos con categorías diferentes y trazabili
   const res = ev2.progreso.rondas[0].resoluciones[0];
   const ultimas = obtenerUltimasEvaluacionesPorPaso(res);
   assert.equal(ultimas.get(1)?.categoria, 'jerarquia');
-  assert.equal(ultimas.get(1)?.pasoId, `${ej.id}:p1`);
+  assert.equal(ultimas.get(1)?.pasoId, pasoId1);
   assert.equal(ultimas.get(1)?.metodoEvaluacion, 'autoevaluacion');
   assert.equal(ultimas.get(1)?.evaluadorId, EVALUADOR_AUTOEVALUACION_ID);
   assert.equal(ultimas.get(2)?.categoria, 'signos');
-  assert.equal(ultimas.get(2)?.pasoId, `${ej.id}:p2`);
+  assert.equal(ultimas.get(2)?.pasoId, pasoId2);
   assert.equal(ev2.estadoResolucion, 'incorrecto');
 
   const val = validarEstructuraProgresoV3(ev2.progreso);
@@ -501,6 +506,9 @@ test('13. Registro independiente de pasos con categorías diferentes y trazabili
 
 test('14. Historial y correcciones por paso', () => {
   const ej = banco.find((e) => e.pasos.length >= 2) ?? banco[0];
+  const act = adaptarEjercicioCombinado(ej);
+  const pasoId1 = act.pasos[0].id;
+  const pasoId2 = act.pasos[1].id;
   const base = crearProgresoV3Vacio({ ahora: '2026-12-01T10:00:00.000Z' });
   const ini = iniciarResolucion(base, {
     ejercicioId: ej.id,
@@ -515,7 +523,7 @@ test('14. Historial y correcciones por paso', () => {
     categoria: 'signos',
     acierto: false,
     timestamp: '2026-12-01T10:02:00.000Z',
-    pasoId: `${ej.id}:p1`,
+    pasoId: pasoId1,
     metodoEvaluacion: 'autoevaluacion',
     evaluadorId: EVALUADOR_AUTOEVALUACION_ID,
   });
@@ -525,7 +533,7 @@ test('14. Historial y correcciones por paso', () => {
     categoria: 'signos',
     acierto: true,
     timestamp: '2026-12-01T10:03:00.000Z',
-    pasoId: `${ej.id}:p1`,
+    pasoId: pasoId1,
     metodoEvaluacion: 'autoevaluacion',
     evaluadorId: EVALUADOR_AUTOEVALUACION_ID,
   });
@@ -535,13 +543,13 @@ test('14. Historial y correcciones por paso', () => {
     categoria: 'jerarquia',
     acierto: true,
     timestamp: '2026-12-01T10:04:00.000Z',
-    pasoId: `${ej.id}:p2`,
+    pasoId: pasoId2,
     metodoEvaluacion: 'autoevaluacion',
     evaluadorId: EVALUADOR_AUTOEVALUACION_ID,
   });
 
   const res = e3.progreso.rondas[0].resoluciones[0];
-  const hist1 = obtenerHistorialPaso(res, 1);
+  const hist1 = obtenerHistorialPaso(res, 1, { pasoId: pasoId1 });
   assert.equal(hist1.length, 2);
   assert.equal(hist1[0].acierto, false);
   assert.equal(hist1[1].acierto, true);

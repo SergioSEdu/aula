@@ -9,18 +9,28 @@ import type {
   PasoActividad,
 } from '../types/actividad';
 import type { EjercicioCombinado, PasoResolucion } from '../types/contract';
+import {
+  MANIFIESTO_PASOS_OPERACIONES,
+  resolverPasoIdsEjercicio,
+  type ManifiestoPasosOperaciones,
+} from './operacionesCombinadasPasoIds';
 
 export const CONTRATO_OPERACIONES_COMBINADAS = 'operaciones-combinadas/v1';
 
+export interface OpcionesAdaptacionOperaciones {
+  /** Permite pasar un manifiesto versionado específico en pruebas o mantenimiento controlado. */
+  manifiesto?: ManifiestoPasosOperaciones;
+}
+
 /**
- * Genera de forma determinista el identificador estable de un paso dentro de
- * un ejercicio de Operaciones combinadas.
+ * @deprecated Solo identifica alias históricos emitidos en P11-B (`${ejercicioId}:p${pasoOrden}`).
+ * No debe utilizarse para asignar identidades permanentes de paso (`PasoActividad.id`).
  */
 export function generarPasoIdOperaciones(ejercicioId: string, pasoOrden: number): string {
   return `${ejercicioId}:p${pasoOrden}`;
 }
 
-function adaptarPasoOperaciones(ejercicioId: string, paso: PasoResolucion): PasoActividad {
+function adaptarPasoOperaciones(pasoId: string, paso: PasoResolucion): PasoActividad {
   const contenido: BloqueContenido[] = [
     {
       tipo: 'expresion_latex',
@@ -54,7 +64,7 @@ function adaptarPasoOperaciones(ejercicioId: string, paso: PasoResolucion): Paso
     paso.expresion_sympy !== undefined ? { expresion_sympy: paso.expresion_sympy } : undefined;
 
   return {
-    id: generarPasoIdOperaciones(ejercicioId, paso.orden),
+    id: pasoId,
     orden: paso.orden,
     titulo: paso.regla,
     contenido,
@@ -70,8 +80,16 @@ function adaptarPasoOperaciones(ejercicioId: string, paso: PasoResolucion): Paso
 /**
  * Transforma un `EjercicioCombinado` del banco histórico al contrato común
  * `ActividadAprendizaje` en tiempo de lectura, sin mutar el objeto ni sus arrays.
+ * Obtiene cada `PasoActividad.id` exclusivamente del manifiesto externo inmutable
+ * de identidades estables (nunca a partir de `paso.orden`).
  */
-export function adaptarEjercicioCombinado(ejercicio: EjercicioCombinado): ActividadAprendizaje {
+export function adaptarEjercicioCombinado(
+  ejercicio: EjercicioCombinado,
+  opciones?: OpcionesAdaptacionOperaciones
+): ActividadAprendizaje {
+  const manifiesto = opciones?.manifiesto ?? MANIFIESTO_PASOS_OPERACIONES;
+  const pasoIds = resolverPasoIdsEjercicio(ejercicio, manifiesto);
+
   const enunciado: BloqueContenido[] = [
     {
       tipo: 'expresion_latex',
@@ -101,7 +119,7 @@ export function adaptarEjercicioCombinado(ejercicio: EjercicioCombinado): Activi
         ]
       : [];
 
-  const pasos = ejercicio.pasos.map((paso) => adaptarPasoOperaciones(ejercicio.id, paso));
+  const pasos = ejercicio.pasos.map((paso, idx) => adaptarPasoOperaciones(pasoIds[idx], paso));
 
   const payloadEspecifico: Record<string, unknown> = {
     expresion_sympy: ejercicio.expresion_sympy,

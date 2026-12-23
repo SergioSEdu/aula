@@ -27,7 +27,7 @@ import {
 } from '../types/contract';
 import {
   obtenerHistorialPaso,
-  obtenerUltimasEvaluacionesPorPaso,
+  obtenerUltimasEvaluacionesPorClavePaso,
 } from '../utils/progressStorage';
 import {
   ContenidoBloques,
@@ -106,6 +106,8 @@ export interface StepPlayerProps {
   resolucionActual?: ResolucionEjercicio | null;
   estadoEjercicio?: EstadoResolucionEjercicio;
   nuevoIntentoPendiente?: boolean;
+  /** Permite asociar registros antiguos sin pasoId mediante pasoOrden (por defecto true). */
+  permitirFallbackHistoricoOrden?: boolean;
   onIniciarNuevaResolucion?: () => void;
   onCancelarNuevoIntento?: () => void;
 }
@@ -127,6 +129,7 @@ export function StepPlayer({
   resolucionActual = null,
   estadoEjercicio = 'no_realizado',
   nuevoIntentoPendiente = false,
+  permitirFallbackHistoricoOrden = true,
   onIniciarNuevaResolucion,
   onCancelarNuevoIntento,
 }: StepPlayerProps) {
@@ -149,18 +152,44 @@ export function StepPlayer({
   const [forzarFallbackTexto, setForzarFallbackTexto] = useState(false);
   const [errorEvaluacion, setErrorEvaluacion] = useState<string | null>(null);
 
-  const ultimasPorPaso = useMemo(
-    () => (resolucionActual ? obtenerUltimasEvaluacionesPorPaso(resolucionActual) : new Map()),
+  const ultimasPorClave = useMemo(
+    () => (resolucionActual ? obtenerUltimasEvaluacionesPorClavePaso(resolucionActual) : new Map()),
     [resolucionActual]
   );
 
-  const evaluaciones = useMemo(() => {
-    const map: Record<number, boolean> = {};
-    for (const [orden, ev] of ultimasPorPaso.entries()) {
-      map[orden] = ev.acierto;
+  const { ultimasPorPasoId, ultimasLegadoPorOrden } = useMemo(() => {
+    const porId = new Map<string, ReturnType<typeof ultimasPorClave.get>>();
+    const porOrdenLegado = new Map<number, ReturnType<typeof ultimasPorClave.get>>();
+    for (const ev of ultimasPorClave.values()) {
+      if (ev.pasoId !== undefined) {
+        porId.set(ev.pasoId, ev);
+      } else {
+        porOrdenLegado.set(ev.pasoOrden, ev);
+      }
+    }
+    return { ultimasPorPasoId: porId, ultimasLegadoPorOrden: porOrdenLegado };
+  }, [ultimasPorClave]);
+
+  const obtenerUltimaDePaso = useMemo(
+    () => (paso: { id: string; orden: number }) => {
+      const porId = ultimasPorPasoId.get(paso.id);
+      if (porId) return porId;
+      if (permitirFallbackHistoricoOrden) {
+        return ultimasLegadoPorOrden.get(paso.orden);
+      }
+      return undefined;
+    },
+    [ultimasPorPasoId, ultimasLegadoPorOrden, permitirFallbackHistoricoOrden]
+  );
+
+  const evaluacionesPorPasoId = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const p of actividadActiva?.pasos ?? []) {
+      const ev = obtenerUltimaDePaso(p);
+      if (ev) map[p.id] = ev.acierto;
     }
     return map;
-  }, [ultimasPorPaso]);
+  }, [actividadActiva, obtenerUltimaDePaso]);
 
   const actividadId = actividadActiva?.id ?? '';
   const categoriaPrincipalId = actividadActiva?.categoriaPrincipalId ?? '';
@@ -182,7 +211,7 @@ export function StepPlayer({
   const enFinal = totalPasos > 0 && pasoIdx === totalPasos;
 
   // Al cambiar de paso o de resolución, proponer la última categoría evaluada para ese paso
-  // o la categoría propia del paso sin arrastrar la del paso anterior.
+  // (priorizando `pasoId` estable y usando fallback histórico por orden solo sin `pasoId`).
   useEffect(() => {
     setMostrarPistaPaso(false);
     setErrorEvaluacion(null);
@@ -196,16 +225,19 @@ export function StepPlayer({
       setCategoriaSeleccionada(pasoActual.categoriaId);
       return;
     }
-    const previa = ultimasPorPaso.get(pasoActual.orden);
+    const previa = obtenerUltimaDePaso(pasoActual);
     setCategoriaSeleccionada(previa ? previa.categoria : pasoActual.categoriaId);
-  }, [pasoActual, ultimasPorPaso, categoriaPrincipalId, nuevoIntentoPendiente]);
+  }, [pasoActual, obtenerUltimaDePaso, categoriaPrincipalId, nuevoIntentoPendiente]);
 
   const historialPasoActual = useMemo(
     () =>
       pasoActual && !nuevoIntentoPendiente
-        ? obtenerHistorialPaso(resolucionActual, pasoActual.orden)
+        ? obtenerHistorialPaso(resolucionActual, pasoActual.orden, {
+            pasoId: pasoActual.id,
+            permitirFallbackOrden: permitirFallbackHistoricoOrden,
+          })
         : [],
-    [resolucionActual, pasoActual, nuevoIntentoPendiente]
+    [resolucionActual, pasoActual, nuevoIntentoPendiente, permitirFallbackHistoricoOrden]
   );
 
   const tieneBloquesLatex = useMemo(
@@ -478,7 +510,7 @@ export function StepPlayer({
           </button>
           {pasos.map((p, idx) => {
             const target = idx + 1;
-            const estado = evaluaciones[p.orden];
+            const estado = evaluacionesPorPasoId[p.id];
             return (
               <button
                 key={p.id}
@@ -766,7 +798,7 @@ export function StepPlayer({
                         type="button"
                         onClick={() => marcarAutoevaluacion(true)}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          !nuevoIntentoPendiente && evaluaciones[pasoActual.orden] === true
+                          !nuevoIntentoPendiente && evaluacionesPorPasoId[pasoActual.id] === true
                             ? 'bg-emerald-700 text-white border-emerald-700'
                             : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
                         }`}
@@ -778,7 +810,7 @@ export function StepPlayer({
                         type="button"
                         onClick={() => marcarAutoevaluacion(false)}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          !nuevoIntentoPendiente && evaluaciones[pasoActual.orden] === false
+                          !nuevoIntentoPendiente && evaluacionesPorPasoId[pasoActual.id] === false
                             ? 'bg-red-700 text-white border-red-700'
                             : 'bg-white text-red-800 border-red-300 hover:bg-red-50'
                         }`}

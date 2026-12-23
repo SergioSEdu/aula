@@ -984,8 +984,38 @@ export function iniciarResolucion(
 }
 
 /**
+ * Devuelve una clave de agrupación inequívoca para una evaluación:
+ * - Si tiene `pasoId`, se agrupa por identidad estable (`id:<pasoId>`).
+ * - Si carece de `pasoId` (registro histórico anterior a P11-B), se agrupa por orden (`orden:<pasoOrden>`).
+ * Así nunca se mezclan dos pasos distintos con distinto `pasoId` aunque compartan `pasoOrden`.
+ */
+export function obtenerClaveAgrupacionEvaluacion(
+  ev: Pick<EvaluacionPaso, 'pasoId' | 'pasoOrden'>
+): string {
+  return ev.pasoId !== undefined ? `id:${ev.pasoId}` : `orden:${ev.pasoOrden}`;
+}
+
+/**
+ * Devuelve la última evaluación registrada para cada identidad de paso
+ * (`pasoId` cuando existe; `pasoOrden` solo para registros históricos sin `pasoId`).
+ */
+export function obtenerUltimasEvaluacionesPorClavePaso(
+  resolucion: ResolucionEjercicio
+): Map<string, EvaluacionPaso> {
+  const ordenadas = [...resolucion.evaluaciones].sort((a, b) => {
+    const diff = Date.parse(a.timestamp) - Date.parse(b.timestamp);
+    return diff !== 0 ? diff : 0;
+  });
+  const porClave = new Map<string, EvaluacionPaso>();
+  for (const ev of ordenadas) {
+    porClave.set(obtenerClaveAgrupacionEvaluacion(ev), ev);
+  }
+  return porClave;
+}
+
+/**
  * Devuelve la última evaluación registrada para cada pasoOrden dentro de una resolución.
- * Permite corregir un paso dentro de la misma resolución conservando el historial previo.
+ * Conservada por compatibilidad con llamadores heredados.
  */
 export function obtenerUltimasEvaluacionesPorPaso(
   resolucion: ResolucionEjercicio
@@ -1003,13 +1033,14 @@ export function obtenerUltimasEvaluacionesPorPaso(
 
 /**
  * Deriva el estado de una resolución exclusivamente a partir de sus evaluaciones y pasos esperados.
+ * Agrupa por identidad estable (`pasoId` cuando existe; `pasoOrden` en registros históricos sin `pasoId`).
  * Una resolución sin evaluaciones se considera 'no_realizado' (no iniciada).
  */
 export function calcularEstadoResolucion(
   resolucion: ResolucionEjercicio | undefined | null
 ): EstadoResolucionEjercicio {
   if (!resolucion) return 'no_realizado';
-  const porPaso = obtenerUltimasEvaluacionesPorPaso(resolucion);
+  const porPaso = obtenerUltimasEvaluacionesPorClavePaso(resolucion);
   if (porPaso.size === 0) return 'no_realizado';
 
   const pasosRequeridos = Math.max(1, Math.trunc(resolucion.pasos_esperados));
@@ -1203,7 +1234,7 @@ export function calcularEstadoEjercicio(
   }
 
   const ultima = resolucionesValidas[resolucionesValidas.length - 1];
-  const porPaso = obtenerUltimasEvaluacionesPorPaso(ultima);
+  const porPaso = obtenerUltimasEvaluacionesPorClavePaso(ultima);
   let correctos = 0;
   let incorrectos = 0;
   for (const ev of porPaso.values()) {
@@ -1414,14 +1445,46 @@ export function obtenerUltimaResolucionEjercicio(
 }
 
 /**
+ * Devuelve el historial cronológico de evaluaciones identificadas exactamente por `pasoId`.
+ * Nunca incluye evaluaciones con distinto `pasoId` ni registros sin `pasoId`.
+ */
+export function obtenerHistorialPasoPorId(
+  resolucion: ResolucionEjercicio | undefined | null,
+  pasoId: string
+): EvaluacionPaso[] {
+  if (!resolucion) return [];
+  return resolucion.evaluaciones
+    .filter((ev) => ev.pasoId === pasoId)
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+}
+
+/**
  * Devuelve el historial cronológico completo de evaluaciones registradas para un paso
  * dentro de una resolución (incluye fallos previos y correcciones posteriores).
+ *
+ * - Si se especifica `opciones.pasoId`, filtra por identidad estable (`ev.pasoId === pasoId`)
+ *   y nunca mezcla evaluaciones que tengan otro `pasoId` distinto, aunque compartan `pasoOrden`.
+ *   Solo añade registros antiguos sin `pasoId` cuando `permitirFallbackOrden` sea `true`.
+ * - Si no se especifica `opciones.pasoId`, mantiene el comportamiento histórico por `pasoOrden`.
  */
 export function obtenerHistorialPaso(
   resolucion: ResolucionEjercicio | undefined | null,
-  pasoOrden: number
+  pasoOrden: number,
+  opciones?: { pasoId?: string; permitirFallbackOrden?: boolean }
 ): EvaluacionPaso[] {
   if (!resolucion) return [];
+  if (opciones?.pasoId !== undefined) {
+    const pasoIdObjetivo = opciones.pasoId;
+    const permitirFallback = opciones.permitirFallbackOrden === true;
+    return resolucion.evaluaciones
+      .filter((ev) => {
+        if (ev.pasoId !== undefined) {
+          return ev.pasoId === pasoIdObjetivo;
+        }
+        return permitirFallback && ev.pasoOrden === pasoOrden;
+      })
+      .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  }
   return resolucion.evaluaciones
     .filter((ev) => ev.pasoOrden === pasoOrden)
     .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
@@ -1790,7 +1853,7 @@ export function calcularMatrizActualRonda(
   let totalFallos = 0;
 
   for (const res of ultimaPorEjercicio.values()) {
-    const porPaso = obtenerUltimasEvaluacionesPorPaso(res);
+    const porPaso = obtenerUltimasEvaluacionesPorClavePaso(res);
     for (const ev of porPaso.values()) {
       if (!esCategoriaPermitidaEnModulo(moduloDestino, ev.categoria)) {
         throw new Error(
@@ -3111,7 +3174,7 @@ export function obtenerDetalleCeldaMapaCalor(
   const categoriasV3PorEjercicio = new Map<string, Set<CategoriaErrorId>>();
   for (const [ejId, ultimaRes] of ultimaResPorEjercicio.entries()) {
     const cats = new Set<CategoriaErrorId>();
-    for (const ev of obtenerUltimasEvaluacionesPorPaso(ultimaRes).values()) {
+    for (const ev of obtenerUltimasEvaluacionesPorClavePaso(ultimaRes).values()) {
       cats.add(ev.categoria);
     }
     categoriasV3PorEjercicio.set(ejId, cats);
@@ -3122,7 +3185,7 @@ export function obtenerDetalleCeldaMapaCalor(
   const enCurso: DiagnosticoEjercicioCelda[] = [];
 
   for (const ultimaRes of ultimaResPorEjercicio.values()) {
-    const ultimasPorPaso = obtenerUltimasEvaluacionesPorPaso(ultimaRes);
+    const ultimasPorClave = obtenerUltimasEvaluacionesPorClavePaso(ultimaRes);
     const pasosEnCategoria: number[] = [];
     let pasosCorrectosCat = 0;
     let pasosIncorrectosCat = 0;
@@ -3131,23 +3194,24 @@ export function obtenerDetalleCeldaMapaCalor(
     let maxTimestamp = '';
     let maxMs = -1;
 
-    // Agrupar historial por pasoOrden para detectar fallos previos corregidos y contar eventos.
-    const historialPorPaso = new Map<number, EvaluacionPaso[]>();
+    // Agrupar historial por identidad estable (pasoId si existe, o pasoOrden histórico).
+    const historialPorClave = new Map<string, EvaluacionPaso[]>();
     for (const ev of ultimaRes.evaluaciones) {
-      const lista = historialPorPaso.get(ev.pasoOrden) ?? [];
+      const clave = obtenerClaveAgrupacionEvaluacion(ev);
+      const lista = historialPorClave.get(clave) ?? [];
       lista.push(ev);
-      historialPorPaso.set(ev.pasoOrden, lista);
+      historialPorClave.set(clave, lista);
     }
 
-    for (const [orden, ultimaEv] of ultimasPorPaso.entries()) {
+    for (const [clave, ultimaEv] of ultimasPorClave.entries()) {
       if (ultimaEv.curso !== curso || ultimaEv.categoria !== categoria) continue;
-      pasosEnCategoria.push(orden);
+      pasosEnCategoria.push(ultimaEv.pasoOrden);
       if (ultimaEv.acierto) {
         pasosCorrectosCat += 1;
       } else {
         pasosIncorrectosCat += 1;
       }
-      const hist = historialPorPaso.get(orden) ?? [ultimaEv];
+      const hist = historialPorClave.get(clave) ?? [ultimaEv];
       totalEvalCat += hist.length;
       if (ultimaEv.acierto && hist.some((ev) => !ev.acierto)) {
         tuvoFalloCorregido = true;
@@ -3181,7 +3245,7 @@ export function obtenerDetalleCeldaMapaCalor(
       pasosEnCategoria,
       pasosCorrectosCategoria: pasosCorrectosCat,
       pasosIncorrectosCategoria: pasosIncorrectosCat,
-      pasosEvaluadosResolucion: ultimasPorPaso.size,
+      pasosEvaluadosResolucion: ultimasPorClave.size,
       pasosEsperadosResolucion: Math.max(1, Math.trunc(ultimaRes.pasos_esperados)),
       tuvoFalloCorregido,
       totalEvaluacionesCategoria: totalEvalCat,

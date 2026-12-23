@@ -96,7 +96,14 @@ export interface AlternativaPasoActividad {
  * didáctica del descriptor del módulo) son conceptos independientes.
  */
 export interface PasoActividad {
+  /**
+   * Identificador permanente y estable del paso, independiente de `orden`.
+   * Reordenar pasos no debe cambiar `id`. Para actividades de bancos nuevos debe
+   * declararse explícitamente en origen; para Operaciones combinadas procede del
+   * manifiesto externo inmutable.
+   */
   id: string;
+  /** Posición de navegación y presentación (y compatibilidad histórica). No es identidad permanente. */
   orden: number;
   titulo: string;
   contenido: BloqueContenido[];
