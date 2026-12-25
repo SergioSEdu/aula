@@ -13,6 +13,7 @@ import type {
   DiagnosticoEjercicioCelda,
   MatrizProgresoGenerica,
   ProgresoLocalV3,
+  ResultadoImportacionProgreso,
   ResumenCeldaMapaCalor,
   SesionMapaCalor,
 } from '../types/contract';
@@ -28,7 +29,6 @@ import {
   calcularMatrizDiagnosticoRonda,
   calcularMetricasRonda,
   exportarProgresoJSON,
-  importarProgresoJSON,
   obtenerRondaActiva,
   tieneDatosProgreso,
   tieneEvaluacionesProgreso,
@@ -61,6 +61,17 @@ interface HeatmapPanelProps {
   rawPreservado?: string;
   onCrearRonda?: (nombre: string) => void;
   onSeleccionarRonda?: (rondaId: string) => void;
+  /** Delega la importación/restauración en el controlador del módulo activo y su adaptador. */
+  onImportarProgreso?: (
+    contenidoJSON: string,
+    opciones: {
+      modo: 'combinar' | 'sustituir';
+      autorizado?: boolean;
+      idsBancoActual?: Iterable<string>;
+      persistir?: boolean;
+    }
+  ) => ResultadoImportacionProgreso;
+  /** @deprecated Conservado como prop opcional retrocompatible; no realiza escrituras directas. */
   onRestaurarProgreso?: (progreso: ProgresoLocalV3) => void;
   celdaSeleccionada?: SeleccionCeldaMapaCalor | null;
   onCambiarCeldaSeleccionada?: (seleccion: SeleccionCeldaMapaCalor | null) => void;
@@ -222,6 +233,7 @@ export function HeatmapPanel({
   rawPreservado,
   onCrearRonda,
   onSeleccionarRonda,
+  onImportarProgreso,
   onRestaurarProgreso,
   celdaSeleccionada,
   onCambiarCeldaSeleccionada,
@@ -371,6 +383,9 @@ export function HeatmapPanel({
     [hayProgresoActual, progresoV3]
   );
   const tieneRawPreservado = rawPreservado !== undefined;
+  const restauracionDisponible = Boolean(
+    progresoV3 && (onImportarProgreso || onRestaurarProgreso)
+  );
 
   const exportarProgresoActual = () => {
     setErrorExportacion(null);
@@ -504,16 +519,24 @@ export function HeatmapPanel({
   };
 
   const handleConfirmarRestauracion = () => {
-    if (!progresoV3 || !onRestaurarProgreso || !estadoImportacion.contenidoJSON) return;
+    if (!progresoV3 || !estadoImportacion.contenidoJSON) return;
     if (estadoImportacion.errorCopia) return;
     if ((hayProgresoActual || tieneRawPreservado) && !estadoImportacion.confirmadoSustituir) return;
 
-    const resultado = importarProgresoJSON(estadoImportacion.contenidoJSON, progresoV3, {
+    if (!onImportarProgreso) {
+      setEstadoImportacion((prev) => ({
+        ...prev,
+        errorOperacion:
+          'No hay un controlador de persistencia conectado para restaurar el progreso de este módulo.',
+      }));
+      return;
+    }
+
+    const resultado = onImportarProgreso(estadoImportacion.contenidoJSON, {
       modo: 'sustituir',
       autorizado: true,
       idsBancoActual: idsBanco,
       persistir: true,
-      modulo: moduloActivo,
     });
 
     if (!resultado.ok || !resultado.progreso) {
@@ -525,7 +548,6 @@ export function HeatmapPanel({
       return;
     }
 
-    onRestaurarProgreso(resultado.progreso);
     setRawPreservadoDescargado(false);
     setErrorRawPreservado(null);
     const vp = estadoImportacion.analisis?.vistaPrevia;
@@ -688,7 +710,7 @@ export function HeatmapPanel({
             {progresoV3 ? 'Descargar mi progreso' : 'Descargar mi resumen'}
           </button>
 
-          {progresoV3 && onRestaurarProgreso && (
+          {restauracionDisponible && (
             <>
               <input
                 ref={inputArchivoRef}
@@ -769,7 +791,7 @@ export function HeatmapPanel({
         </div>
       )}
 
-      {progresoV3 && onRestaurarProgreso && (
+      {restauracionDisponible && (
         <ProgressImportPanel
           estado={estadoImportacion}
           tieneProgresoActual={hayProgresoActual}

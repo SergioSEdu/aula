@@ -20,7 +20,10 @@ import {
   MODULOS_MATEMATICAS,
   PUENTES_ESPIRAL,
 } from './data/curriculum';
-import { useProgresoModulo } from './hooks/useProgresoModulo';
+import {
+  useProgresoModulo,
+  type OpcionesImportarModulo,
+} from './hooks/useProgresoModulo';
 import {
   OperacionesLab,
   type ContextoEvaluacionOperaciones,
@@ -28,7 +31,6 @@ import {
 import {
   CURSOS_META,
   type CursoESO,
-  type ProgresoLocalV3,
 } from './types/contract';
 
 type VistaPortal =
@@ -162,14 +164,18 @@ export default function App() {
   };
 
   /**
-   * Sincroniza la interfaz tras una restauración atómica ya persistida y verificada
-   * en el almacenamiento local por `importarProgresoJSON`.
+   * Delega la restauración e importación en el controlador del módulo activo
+   * para respetar su adaptador de almacenamiento y evitar escrituras directas.
    */
-  const handleRestaurarProgreso = (restaurado: ProgresoLocalV3) => {
-    const res = progresoModulo.restaurarProgreso(restaurado);
-    if (res.ok) {
+  const handleImportarProgreso = (
+    contenidoJSON: string,
+    opciones: OpcionesImportarModulo
+  ) => {
+    const res = progresoModulo.importarJSON(contenidoJSON, opciones);
+    if (res.ok && opciones.persistir !== false) {
       setCeldaMapaSeleccionada(null);
     }
+    return res;
   };
 
   const puente = PUENTES_ESPIRAL[curso];
@@ -926,7 +932,7 @@ export default function App() {
               rawPreservado={rawPreservado}
               onCrearRonda={handleCrearRonda}
               onSeleccionarRonda={handleSeleccionarRonda}
-              onRestaurarProgreso={handleRestaurarProgreso}
+              onImportarProgreso={handleImportarProgreso}
               celdaSeleccionada={celdaMapaSeleccionada}
               onCambiarCeldaSeleccionada={setCeldaMapaSeleccionada}
               onAbrirEjercicio={abrirEjercicioDesdeMapa}
