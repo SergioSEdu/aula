@@ -597,14 +597,20 @@ describe('Fase 4C: separación visible/interna, falsos positivos y métricas', (
     );
 
     const root = path.resolve(import.meta.dirname, '..');
-    const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+    const labSrc = fs.readFileSync(
+      path.join(root, 'src/modulos/operacionesCombinadas/OperacionesLab.tsx'),
+      'utf8'
+    );
     const teacherSrc = fs.readFileSync(path.join(root, 'src/components/TeacherPanel.tsx'), 'utf8');
 
     assert.ok(
-      appSrc.includes("NIVELES_DIFICULTAD.filter((nivel) => nivel.id !== 'superior').map((nivel) =>"),
-      'App.tsx debe filtrar superior del selector del alumnado'
+      labSrc.includes("NIVELES_DIFICULTAD.filter((nivel) => nivel.id !== 'superior').map((nivel) =>"),
+      'OperacionesLab.tsx debe filtrar superior del selector del alumnado'
     );
-    assert.ok(appSrc.includes('Filtrar por modalidad'), 'App.tsx debe conservar el filtro de modalidad');
+    assert.ok(
+      labSrc.includes('Filtrar por modalidad'),
+      'OperacionesLab.tsx debe conservar el filtro de modalidad'
+    );
     assert.ok(teacherSrc.includes('Candidatos Superior'), 'TeacherPanel debe seguir mostrando Superior');
     assert.ok(
       teacherSrc.includes('Observaciones técnicas internas'),

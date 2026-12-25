@@ -348,12 +348,15 @@ test('P7.1-4 (H-04): shim_legado se separa explícitamente de migracion_v2 en m�
 
 test('P7.1-5 (H-03A): App.tsx muestra aviso persistente de storageError en operaciones y tooltip/aria-label en contador global', () => {
   const srcApp = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
-  const idxOps = srcApp.indexOf("{vista === 'operaciones' && (");
-  assert.ok(idxOps > 0);
-  const tramoOps = srcApp.slice(idxOps, idxOps + 900);
-  assert.ok(tramoOps.includes('storageError &&'));
-  assert.ok(tramoOps.includes('role="alert"'));
-  assert.ok(tramoOps.includes('Aviso de almacenamiento local:'));
+  const srcLab = fs.readFileSync(
+    path.resolve('src/modulos/operacionesCombinadas/OperacionesLab.tsx'),
+    'utf8'
+  );
+  assert.ok(srcApp.includes('<OperacionesLab'), 'App.tsx debe montar OperacionesLab');
+  assert.ok(srcApp.includes('storageError={storageError}'), 'App.tsx debe pasar storageError a OperacionesLab');
+  assert.ok(srcLab.includes('storageError &&'));
+  assert.ok(srcLab.includes('role="alert"'));
+  assert.ok(srcLab.includes('Aviso de almacenamiento local:'));
   assert.ok(srcApp.includes('Evaluaciones históricas totales en todas las rondas'));
   assert.ok(srcApp.includes('Mi progreso (${sesion.total_respuestas})'));
 });
@@ -582,9 +585,12 @@ test('P7.1-11 (H-09): etiquetas y colores unificados en StepPlayer, App.tsx y pa
   assert.ok(htmlIncorrecto.includes('Incorrecto'));
   assert.ok(!htmlIncorrecto.includes('Con fallos'));
 
-  const srcApp = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
-  assert.match(srcApp, /estadoEj === 'en_curso'\s*\?\s*'bg-blue-500'/);
-  assert.doesNotMatch(srcApp, /estadoEj === 'en_curso'\s*\?\s*'bg-amber-500'/);
+  const srcLab = fs.readFileSync(
+    path.resolve('src/modulos/operacionesCombinadas/OperacionesLab.tsx'),
+    'utf8'
+  );
+  assert.match(srcLab, /estadoEj === 'en_curso'\s*\?\s*'bg-blue-500'/);
+  assert.doesNotMatch(srcLab, /estadoEj === 'en_curso'\s*\?\s*'bg-amber-500'/);
 
   let p = crearProgresoV3Vacio();
   p = iniciarResolucion(p, {

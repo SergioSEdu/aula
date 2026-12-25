@@ -479,8 +479,14 @@ test('14. No mutación de registros históricos y App.tsx ya no reconstruye paso
   assert.equal(JSON.stringify(registroLegado), snapshotAntes);
 
   const srcApp = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  const srcLab = fs.readFileSync(
+    path.resolve('src/modulos/operacionesCombinadas/OperacionesLab.tsx'),
+    'utf8'
+  );
   assert.equal(srcApp.includes('generarPasoIdOperaciones'), false);
+  assert.equal(srcLab.includes('generarPasoIdOperaciones'), false);
   assert.equal(srcApp.includes('onEvaluarActividad={handleEvaluarActividad}'), true);
+  assert.equal(srcLab.includes('onEvaluarActividad={handleEvaluar}'), true);
   assert.equal(srcApp.includes('pasoId: resultado.pasoId'), true);
 });
 

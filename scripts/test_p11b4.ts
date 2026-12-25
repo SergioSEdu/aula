@@ -144,12 +144,21 @@ test('1. Persistencia de huellas y procedencia runtime_local en nuevas resolucio
   assert.equal(guardada.huellaBanco?.firmaContenidoBanco, FIRMA_CONTENIDO_BANCO_OPERACIONES_V1);
   assert.equal(guardada.huellaBanco?.firmaContenidoEjercicio, FIRMAS_ORIGINALES_POR_EJERCICIO['P6-002']);
 
-  // Confirmar que App.tsx enlaza la creación de nuevas resoluciones con huellaBanco y procedencia runtime_local
-  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
-  assert.ok(appSrc.includes('calcularFirmaContenidoBancoOperaciones'), 'App.tsx debe calcular firmaContenidoBanco');
-  assert.ok(appSrc.includes('calcularFirmaContenidoEjercicioOperaciones'), 'App.tsx debe calcular firmaContenidoEjercicio');
-  assert.ok(appSrc.includes("procedencia: 'runtime_local'"), "App.tsx debe marcar procedencia 'runtime_local'");
-  assert.ok(appSrc.includes('huellaBanco:'), 'App.tsx debe pasar huellaBanco a iniciarResolucion');
+  // Confirmar que la cadena módulo -> OperacionesLab -> App -> useProgresoModulo enlaza huellaBanco y procedencia runtime_local
+  const modSrc = fs.readFileSync(
+    path.resolve('src/modulos/operacionesCombinadas/index.ts'),
+    'utf8'
+  );
+  const labSrc = fs.readFileSync(
+    path.resolve('src/modulos/operacionesCombinadas/OperacionesLab.tsx'),
+    'utf8'
+  );
+  const hookSrc = fs.readFileSync(path.resolve('src/hooks/useProgresoModulo.ts'), 'utf8');
+  assert.ok(modSrc.includes('calcularFirmaContenidoBancoOperaciones'), 'La definición del módulo debe calcular firmaContenidoBanco');
+  assert.ok(modSrc.includes('calcularFirmaContenidoEjercicioOperaciones'), 'La definición del módulo debe calcular firmaContenidoEjercicio');
+  assert.ok(labSrc.includes("procedencia: 'runtime_local'"), "OperacionesLab debe marcar procedencia 'runtime_local'");
+  assert.ok(labSrc.includes('proveedorHuellas?.calcularHuellaBanco'), 'OperacionesLab debe leer huellas del proveedor del módulo');
+  assert.ok(hookSrc.includes('huellaBanco: params.huellaBanco'), 'useProgresoModulo debe pasar huellaBanco a iniciarResolucion');
 });
 
 test('2. Compatibilidad con resoluciones históricas sin huellaBanco', () => {
